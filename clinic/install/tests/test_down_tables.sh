@@ -84,9 +84,10 @@ PY
 if command -v envsubst >/dev/null 2>&1; then
   printf 'BHS_LOCATION=t\nREMOTE_KAFKA_BOOTSTRAP_SERVERS=hub.invalid:9092\n' > "$C/clinic/.env"
   out="$(bash "$C/clinic/scripts/setup-mirrormaker.sh" 2>&1)"; rc=$?
-  down="$(grep -E '^remote->[A-Za-z0-9_]+\.topics' "$C/clinic/config/mirrormaker/mm2.properties" 2>/dev/null)"
-  [ "$rc" -eq 0 ] && printf '%s' "$down" | grep -qF 'bahmni-cloud\.openmrs\.form|' && printf '%s' "$down" | grep -qF 'bahmni-cloud\.openmrs\.form_resource' \
-    && ok_ "MirrorMaker mirrors both hub form topics down" || bad "MirrorMaker down topics: rc=$rc ${down:-none} ${out}"
+  down="$(grep -E '^cloud->[A-Za-z0-9_]+\.topics' "$C/clinic/config/mirrormaker/mm2.properties" 2>/dev/null)"
+  # form and form_resource come down inside the hub's one OpenMRS topic, bahmni-cloud.openmrs.all
+  [ "$rc" -eq 0 ] && printf '%s' "$down" | grep -qF 'bahmni-cloud\.openmrs\.all' && ! printf '%s' "$down" | grep -qF 'bahmni-cloud\.openmrs\.form' \
+    && ok_ "MirrorMaker mirrors the hub's openmrs.all down (forms ride in it), no per-table topics" || bad "MirrorMaker down topics: rc=$rc ${down:-none} ${out}"
 else
   ok_ "envsubst not available here; MirrorMaker render skipped"
 fi

@@ -5,7 +5,9 @@
 # AbandonProcessGroup false + ExitTimeOut 300: launchd waits for that shutdown.
 DAEMON_LABEL=com.bahmni.podman
 DAEMON_PLIST="${DAEMON_PLIST:-/Library/LaunchDaemons/${DAEMON_LABEL}.plist}"
-OLD_AGENT_PLIST="${HOME}/Library/LaunchAgents/com.bahmni.clinic.start-at-login.plist"   # older installs
+# Older installs started the machine from a LaunchAgent at login: the clinic installer's own, or a
+# hand-made one (com.podman.machine) running the pre-installer stack's podman/start-at-login.sh.
+OLD_AGENT_PLISTS="${HOME}/Library/LaunchAgents/com.bahmni.clinic.start-at-login.plist ${HOME}/Library/LaunchAgents/com.podman.machine.plist"
 
 daemon_plist(){ # : in plutil's layout, so an installed copy compares equal
   local u g; u="$(id -un)"; g="$(id -gn)"
@@ -62,11 +64,13 @@ daemon_loaded(){ launchctl print "system/${DAEMON_LABEL}" >/dev/null 2>&1; }
 
 daemon_install(){
   local why tmp
-  if [ -f "${OLD_AGENT_PLIST}" ]; then
-    launchctl unload "${OLD_AGENT_PLIST}" 2>/dev/null || true   # its job has exited; the machine stays up
-    rm -f "${OLD_AGENT_PLIST}"
-    ok "old LaunchAgent removed (${OLD_AGENT_PLIST}): the LaunchDaemon replaces it"
-  fi
+  local old
+  for old in ${OLD_AGENT_PLISTS}; do
+    [ -f "$old" ] || continue
+    launchctl unload "$old" 2>/dev/null || true   # its job has exited; the machine stays up
+    rm -f "$old"
+    ok "old LaunchAgent removed (${old}): the LaunchDaemon replaces it"
+  done
   why="$(daemon_pending)"
   if [ -z "$why" ]; then skip "LaunchDaemon ${DAEMON_PLIST} current"
   else

@@ -115,6 +115,7 @@ grep -q 'CLINIC_MIN_DISK_GB:-45' "${HERE}/../tasks/000-preflight.sh" && ok_ "dis
 # without the key gets it on the next run.
 grep -q '<key>AbandonProcessGroup</key><true/>' "$HM" && ok_ "start-at-login job keeps the machine it starts (AbandonProcessGroup)" || bad "start-at-login plist lacks AbandonProcessGroup: launchd stops the machine when the start script exits"
 grep -q 'plutil -insert AbandonProcessGroup -bool true' "$HM" && ok_ "a start-at-login job installed without AbandonProcessGroup gets it" || bad "an existing start-at-login plist is skipped without AbandonProcessGroup"
+grep -q 'LaunchAgents/com.podman.machine.plist' "$HM" && ok_ "the pre-installer com.podman.machine LaunchAgent is retired with the old clinic one" || bad "a com.podman.machine LaunchAgent from before the installer is left to start the machine at login"
 
 # A dry run on a Mac with no podman on PATH must never crash with the rc=127
 # "podman machine inspect" FAILED line. PATH keeps Homebrew's

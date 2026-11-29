@@ -10,10 +10,6 @@ TEMPLATE="${PROJECT_DIR}/config/mirrormaker/mm2.properties.template"
 OUTPUT="${PROJECT_DIR}/config/mirrormaker/mm2.properties"
 LEGACY_TEMPLATE="${PROJECT_DIR}/../sync/local/mirrormaker-config/mm2.properties.template"
 LEGACY_OUTPUT="${PROJECT_DIR}/../sync/local/mirrormaker-config/mm2.properties"
-TABLES_CONF="${PROJECT_DIR}/../sync/tables/openmrs.conf"
-DOWN_TABLES_CONF="${TABLES_CONF}"
-# shellcheck source=../../sync/tables/tables.sh
-. "${PROJECT_DIR}/../sync/tables/tables.sh"
 
 echo "Setting up MirrorMaker configuration..."
 
@@ -69,73 +65,25 @@ echo "✓ cloud secrets read from the container environment (\${env:REMOTE_KAFKA
 SERVER_NAME="${MYSQL_SERVER_NAME:-bahmni-local}"
 REMOTE_SERVER_NAME="${REMOTE_SERVER_NAME:-bahmni-cloud}"
 
-# Build an escaped topic regex from the validated table lists.
-build_topic_pattern() {
-  local sn="$1" tconf="$2" grammar="${3:-}"
-  local aggs=() omrs=() subs=() line schema topic table recs dsubs dtabs
-
-  if [[ "${grammar}" == down ]]; then
-    for schema in odoo clinlims; do
-      dtabs="$(tables_list "${schema}" down)" || { echo "Error: the hub's down list cannot be read (reason above)" >&2; return 2; }
-      dtabs="$(printf '%s\n' "$dtabs" | cut -d: -f1)"
-      aggs+=("${sn}\\.${schema}\\.all")
-      for table in ${dtabs}; do subs+=("${sn}\\.${schema}\\.${table}"); done
-    done
-  else
-    # Odoo and OpenELIS: each [up] table, and the aggregate topic <schema>.all
-    # every table is captured into.
-    for schema in clinlims odoo; do
-      dtabs="$(tables_list "${schema}" up)" || { echo "Error: the ${schema} [up] list cannot be read (reason above)" >&2; return 2; }
-      aggs+=("${sn}\\.${schema}\\.all")
-      for table in ${dtabs}; do subs+=("${sn}\\.${schema}\\.${table}"); done
-    done
-  fi
-
-  if [[ -f "${tconf}" && "${grammar}" == up ]]; then
-    # shellcheck source=../../sync/tables/tables.sh
-    . "${PROJECT_DIR}/../sync/tables/tables.sh"
-    recs="$(up_tables_read "${tconf}")" || { echo "Error: ${tconf} cannot be read as the clinic's table list (reason above)" >&2; return 2; }
-    while read -r table _rest; do
-      [[ -n "${table}" ]] || continue
-      omrs+=("${sn}\\.openmrs\\.${table}")
-    done <<EOF
-${recs}
-EOF
-  elif [[ -f "${tconf}" ]]; then
-    while IFS= read -r line || [[ -n "$line" ]]; do
-      [[ "$line" =~ ^[[:space:]]*# ]] && continue
-      [[ -z "${line// }" ]] && continue
-      [[ "$line" =~ ^([^:]+):(.+)$ ]] || continue
-      table="${BASH_REMATCH[1]}"
-      omrs+=("${sn}\\.openmrs\\.${table}")
-    done < <(tables_section "${tconf}" down)
-  fi
-
-  # OpenMRS: the aggregate topic <database>.all every table is routed into; the per-table
-  # topics stay listed until every clinic has drained them
-  aggs+=("${sn}\\.openmrs\\.all")
-  local all=("${aggs[@]}" "${omrs[@]}" "${subs[@]}")
-  (( ${#all[@]} > 0 )) || return 1
-  printf '(%s)' "$(IFS='|'; echo "${all[*]}")"
+# The topics MirrorMaker copies: each source routes every table it captures into one
+# ordered topic per database, <server>.<openmrs|odoo|clinlims>.all, and the sinks on
+# both sides read only those. The per-table topics older sources wrote are retired.
+build_topic_pattern() { # SERVER_NAME -> (<server>\.clinlims\.all|<server>\.odoo\.all|<server>\.openmrs\.all)
+  local sn="${1//./\\.}"
+  printf '(%s\\.clinlims\\.all|%s\\.odoo\\.all|%s\\.openmrs\\.all)' "$sn" "$sn" "$sn"
 }
 
 if [[ -z "${KAFKA_TOPIC_PATTERNS:-}" ]]; then
-  up_rc=0; KAFKA_TOPIC_PATTERNS="$(build_topic_pattern "${SERVER_NAME}" "${TABLES_CONF}" up)" || up_rc=$?
-  [[ "${up_rc}" -ne 2 ]] || exit 1
-  if [[ "${up_rc}" -eq 0 ]]; then
-    export KAFKA_TOPIC_PATTERNS
-    echo "✓ UP   topics ($(grep -o '|' <<<"${KAFKA_TOPIC_PATTERNS}" | wc -l | tr -d ' ') separators): ${SERVER_NAME}.*"
-  fi
+  KAFKA_TOPIC_PATTERNS="$(build_topic_pattern "${SERVER_NAME}")"
 fi
+export KAFKA_TOPIC_PATTERNS
+echo "✓ UP   topics: ${KAFKA_TOPIC_PATTERNS}"
 
 if [[ -z "${KAFKA_DOWN_TOPIC_PATTERNS:-}" ]]; then
-  down_rc=0; KAFKA_DOWN_TOPIC_PATTERNS="$(build_topic_pattern "${REMOTE_SERVER_NAME}" "${DOWN_TABLES_CONF}" down)" || down_rc=$?
-  [[ "${down_rc}" -ne 2 ]] || exit 1
-  if [[ "${down_rc}" -eq 0 ]]; then
-    export KAFKA_DOWN_TOPIC_PATTERNS
-    echo "✓ DOWN topics ($(grep -o '|' <<<"${KAFKA_DOWN_TOPIC_PATTERNS}" | wc -l | tr -d ' ') separators): ${REMOTE_SERVER_NAME}.*"
-  fi
+  KAFKA_DOWN_TOPIC_PATTERNS="$(build_topic_pattern "${REMOTE_SERVER_NAME}")"
 fi
+export KAFKA_DOWN_TOPIC_PATTERNS
+echo "✓ DOWN topics: ${KAFKA_DOWN_TOPIC_PATTERNS}"
 export REMOTE_SERVER_NAME
 
 # Substitute only these; the ${env:...} references stay for MirrorMaker to resolve.
