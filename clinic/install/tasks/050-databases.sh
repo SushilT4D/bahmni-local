@@ -211,16 +211,19 @@ pg_source(){ # DB -> its dump on stdout
                 | perl -pe 'if ($c) { $c = 0 if /^\\\.$/; next } s/(?<![\w"])system_user(?![\w"])/"system_user"/g; $c = 1 if /^COPY .* FROM stdin;$/' ;;
   esac
 }
-# Odoo, odoo-connect and OpenELIS, when running, are stopped while their databases are loaded and Odoo's asset rows
-# dropped, and started again once this task is done with Postgres: a running Odoo keeps serving the asset bundles
-# it cached, which then answer 404.
+# Odoo, odoo-connect and OpenELIS, when running, are stopped while a database of theirs is loaded, and started
+# again once this task is done with Postgres: a running Odoo keeps serving the asset bundles it cached, which
+# then answer 404. A rerun with both databases present leaves them running.
+pg_to_load=""; for db in odoo openelis; do pg_loaded "$db" || pg_to_load="${pg_to_load} ${db}"; done
 pg_apps_stopped=""
-for c in odoo odoo-connect openelis; do
-  c="${COMPOSE_PROJECT_NAME}-${c}-1"
-  [ "$(ct inspect --format '{{.State.Running}}' "$c" 2>/dev/null || printf false)" = true ] || continue
-  ensure_stopped "$c" && ok "${c} stopped while its database is prepared" || fail "${c} will not stop: ${COMPOSE_CMD} ps"
-  pg_apps_stopped="${pg_apps_stopped} ${c}"
-done
+if [ -n "$pg_to_load" ]; then
+  for c in odoo odoo-connect openelis; do
+    c="${COMPOSE_PROJECT_NAME}-${c}-1"
+    [ "$(ct inspect --format '{{.State.Running}}' "$c" 2>/dev/null || printf false)" = true ] || continue
+    ensure_stopped "$c" && ok "${c} stopped while its database is loaded" || fail "${c} will not stop: ${COMPOSE_CMD} ps"
+    pg_apps_stopped="${pg_apps_stopped} ${c}"
+  done
+fi
 for db in odoo openelis; do
   if pg_loaded "$db"; then skip "database $db exists"; else
     ct image exists "$(pg_image "$db")" || ct pull -q "$(pg_image "$db")" >/dev/null || fail "could not pull $(pg_image "$db")"
@@ -234,6 +237,13 @@ for db in odoo openelis; do
     fi
     pg_loaded "$db" || fail "$(pg_source_name "$db") loaded but $db has no application tables: is it an ${db} dump?"
     ok "database $db loaded from $(pg_source_name "$db")"
+    if [ "$db" = odoo ]; then
+      # odoo-assets:begin
+      n="$(printf '%s\n' "delete from ir_attachment where res_model='ir.ui.view' and name like '%assets%'" | ct exec -i "$PG" psql -U postgres -d odoo -At 2>/dev/null | sed -nE 's/^DELETE ([0-9]+)$/\1/p')"
+      [ -n "$n" ] || fail "could not drop the seed's Odoo asset-bundle rows"
+      ok "odoo: dropped ${n} asset-bundle attachment row(s) from the seed; Odoo rebuilds them on first request"
+      # odoo-assets:end
+    fi
   fi
 done
 
@@ -248,12 +258,30 @@ if [ -s "$STALE_FILE" ]; then
   rm -f "$STALE_FILE"
 fi
 
-# odoo-assets:begin
-n="$(printf '%s\n' "delete from ir_attachment where res_model='ir.ui.view' and name like '%assets%'" | ct exec -i "$PG" psql -U postgres -d odoo -At 2>/dev/null | sed -nE 's/^DELETE ([0-9]+)$/\1/p')"
-ok "odoo: dropped ${n:-0} asset-bundle attachment row(s) from the seed; Odoo rebuilds them on first request"
 for c in ${pg_apps_stopped}; do ct start "$c" >/dev/null && ok "${c} started again" || fail "${c} would not start again: ${COMPOSE_CMD} logs ${c}"; done
 
-# odoo-assets:end
+# A running Odoo whose cached asset bundle no longer answers (its rows were dropped while it ran) is restarted once,
+# so it builds them again. An Odoo that is not running builds them when it starts.
+ODC="${COMPOSE_PROJECT_NAME}-odoo-1"
+odoo_wait(){ local i; for i in $(seq 1 12); do [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://localhost:8069/web/login" 2>/dev/null)" = 200 ] && return 0; sleep 10; done; return 1; }
+odoo_css_code(){
+  local path; path="$(curl -s --max-time 10 "http://localhost:8069/web/login" 2>/dev/null | grep -oE 'href="[^"]*assets_frontend[^"]*\.css"' | head -1 | sed -E 's/href="([^"]*)"/\1/' || true)"
+  [ -n "$path" ] && curl -s -o /dev/null -w '%{http_code}' --max-time 30 "http://localhost:8069${path}" 2>/dev/null || printf none
+}
+if [ "$(ct inspect --format '{{.State.Running}}' "$ODC" 2>/dev/null || printf false)" = true ]; then
+  info "waiting up to 2 min for Odoo to answer"
+  odoo_wait || fail "Odoo is running but not answering on :8069: ${COMPOSE_CMD} logs odoo"
+  code="$(odoo_css_code)"
+  if [ "$code" = 200 ]; then ok "Odoo's stylesheet answers"
+  else
+    info "Odoo's stylesheet answers ${code}: it holds a bundle whose rows are gone; restarting it once to rebuild"
+    ct restart "$ODC" >/dev/null || fail "could not restart ${ODC}"
+    info "waiting up to 2 min for Odoo to answer again"
+    odoo_wait || fail "Odoo did not answer after its restart: ${COMPOSE_CMD} logs odoo"
+    code="$(odoo_css_code)"
+    [ "$code" = 200 ] && ok "Odoo's stylesheet answers after a rebuild" || fail "Odoo's stylesheet still answers ${code} after a restart: ${COMPOSE_CMD} logs odoo | grep -i asset"
+  fi
+fi
 PG_CONTAINER="$PG" bash scripts/create-odoo-sink-role.sh
 PG_CONTAINER="$PG" bash scripts/create-clinlims-sink-role.sh
 
