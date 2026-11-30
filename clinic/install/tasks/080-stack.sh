@@ -55,8 +55,25 @@ omrs_login(){ # USER PASS -> 0 if OpenMRS authenticates them
   has_text "$reply" '"authenticated":true'
 }
 
-omrs_login "${OPENMRS_ATOMFEED_USER}" "${OPENMRS_ATOMFEED_PASSWORD}" && ok "OpenMRS accepts OPENMRS_ATOMFEED_USER" \
-  || fail "OpenMRS refuses the OpenMRS feed user's password in clinic/.env: the hub's credential changed after install. Call the operator (they update OPENMRS_ATOMFEED_PASSWORD in clinic/.env; then run install.sh again)"
+# The seed holds the hub's password for the feed login, so it is set to this node's OPENMRS_ATOMFEED_PASSWORD
+# (OpenMRS stores sha512 of password + salt, hex) and any lockout from failed logins is cleared.
+# users is a [down] table: a later hub change to this login's row brings the hub's password back.
+omrs_sql(){ ct exec -i "${COMPOSE_PROJECT_NAME}-bahmni-mysql-1" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N openmrs'; }
+if omrs_login "${OPENMRS_ATOMFEED_USER}" "${OPENMRS_ATOMFEED_PASSWORD}"; then skip "OpenMRS login ${OPENMRS_ATOMFEED_USER} already has OPENMRS_ATOMFEED_PASSWORD"
+else
+  case "${OPENMRS_ATOMFEED_USER}" in ''|*[!A-Za-z0-9._-]*) fail "OPENMRS_ATOMFEED_USER '${OPENMRS_ATOMFEED_USER}' must be letters, digits and . _ -" ;; esac
+  salt="$(printf "select salt from users where username = '%s' and retired = 0;\n" "${OPENMRS_ATOMFEED_USER}" | omrs_sql | tr -d '\r')"
+  [ -n "$salt" ] || fail "OpenMRS has no active login '${OPENMRS_ATOMFEED_USER}' (OPENMRS_ATOMFEED_USER in clinic/.env)"
+  hash="$(printf '%s%s' "${OPENMRS_ATOMFEED_PASSWORD}" "$salt" | shasum -a 512 | cut -d' ' -f1)"
+  printf "update users set password = '%s' where username = '%s';
+delete p from user_property p join users u on u.user_id = p.user_id where u.username = '%s' and p.property in ('loginAttempts', 'lockoutTimestamp');\n" \
+    "$hash" "${OPENMRS_ATOMFEED_USER}" "${OPENMRS_ATOMFEED_USER}" | omrs_sql >/dev/null \
+    || fail "could not set OpenMRS login ${OPENMRS_ATOMFEED_USER}'s password"
+  info "waiting up to 1 min for OpenMRS to accept the new password"
+  ok_omrs=0; for i in $(seq 1 6); do omrs_login "${OPENMRS_ATOMFEED_USER}" "${OPENMRS_ATOMFEED_PASSWORD}" && { ok_omrs=1; break; }; sleep 10; done
+  [ "$ok_omrs" = 1 ] || fail "OpenMRS still refuses ${OPENMRS_ATOMFEED_USER} after its password was set to OPENMRS_ATOMFEED_PASSWORD: ${COMPOSE_CMD} logs openmrs"
+  ok "OpenMRS login ${OPENMRS_ATOMFEED_USER} set to OPENMRS_ATOMFEED_PASSWORD (the seed held the hub's)"
+fi
 
 odoo_login_ok(){
   python3 - "${ODOO_ATOMFEED_USER}" "${ODOO_ATOMFEED_PASSWORD}" "${ODOO_PORT:-8069}" <<'PY2' 2>/dev/null
