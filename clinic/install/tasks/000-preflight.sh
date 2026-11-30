@@ -78,7 +78,7 @@ if [ "${cpus:-1}" -ge 2 ]; then ok "CPUs ${cpus}"; else warn "CPUs ${cpus}: Open
 # macos-facts:begin
 arch="${PREFLIGHT_ARCH:-$(uname -m)}"
 case "$arch" in
-  arm64|aarch64) info "arch ${arch}: task 040 builds OpenMRS and Odoo natively; bahmni/atomfeed-console runs emulated" ;;
+  arm64|aarch64) info "arch ${arch}: task 040 builds OpenMRS and Odoo natively" ;;
   *) fail "arch ${arch}: the clinic needs an Apple Silicon Mac (arm64)" ;;
 esac
 

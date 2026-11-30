@@ -1202,7 +1202,7 @@ A warning, not a refusal: one CPU installs, but OpenMRS's first boot took
 > Before: `cpus="${PREFLIGHT_CPUS:-$(sysctl -n hw.ncpu)}"`
 
 The clinic runs on Apple Silicon. Task 040 builds OpenMRS and Odoo natively
-(both are published for amd64 only); bahmni/atomfeed-console runs emulated.
+(both are published for amd64 only).
 
 > Before: `arch="${PREFLIGHT_ARCH:-$(uname -m)}"`
 
