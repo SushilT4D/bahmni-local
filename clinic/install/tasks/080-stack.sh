@@ -36,7 +36,7 @@ ensure_stopped "$OC" && ok "odoo-connect parked until its markers are set" || fa
 url="https://localhost/openmrs/ws/rest/v1/session"
 
 boot_s="${OPENMRS_BOOT_TIMEOUT_S:-3600}"
-info "waiting up to $((boot_s/60)) min for OpenMRS through the proxy (first boot: 17 min on Rawach, 36 min on a 1-vCPU VM; OPENMRS_BOOT_TIMEOUT_S overrides)"
+info "waiting up to $((boot_s/60)) min for OpenMRS through the proxy (first boot: about 17 min, 36 min on a 1-vCPU VM; OPENMRS_BOOT_TIMEOUT_S overrides)"
 rc=0; wait_for_http_or_restart "$url" "$boot_s" "$OM" || rc=$?
 case "$rc" in
   0) ok "OpenMRS answers at ${url}" ;;
