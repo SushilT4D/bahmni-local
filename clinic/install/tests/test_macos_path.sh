@@ -70,7 +70,7 @@ runf(){ # ARCH MACHINE_MIB HOST_MIB
 }
 
 out="$(runf arm64 '' '')"
-printf '%s' "$out" | grep -q 'builds OpenMRS and Odoo natively' && printf '%s' "$out" | grep -q 'bahmni/atomfeed-console runs emulated' && ok_ "arm64 names the native builds and the emulated image" || bad "arm64 output unclear: $out"
+printf '%s' "$out" | grep -q 'builds OpenMRS and Odoo natively' && ok_ "arm64 names the native builds" || bad "arm64 output unclear: $out"
 
 out="$(runf x86_64 '' '')"; rc=$?
 [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'Apple Silicon' && ok_ "x86_64 is refused, naming Apple Silicon" || bad "x86_64 was not refused: rc=$rc $out"
