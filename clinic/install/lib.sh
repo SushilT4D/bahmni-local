@@ -27,13 +27,19 @@ CLINICS_JSON="${CLINICS_JSON:-${REPO_DIR}/sync/clinics.json}"
 DRY="${DRY:-0}"
 PROFILES="--profile local --profile debezium --profile openelis"
 
+# Colour only on a terminal, and never with NO_COLOR set.
+C_RED=''; C_YEL=''; C_GRN=''; C_BLD=''; C_OFF=''
+if [ -z "${NO_COLOR:-}" ] && [ -t 2 ]; then C_RED=$'\033[31m'; C_YEL=$'\033[33m'; C_OFF=$'\033[0m'; fi
+if [ -z "${NO_COLOR:-}" ] && [ -t 1 ]; then C_GRN=$'\033[32m'; C_BLD=$'\033[1m'; fi
+C_OUT_OFF=''; [ -z "$C_GRN" ] || C_OUT_OFF=$'\033[0m'
+
 log(){   printf '%s\n' "$*"; }
 info(){  printf '  %s\n' "$*"; }
-ok(){    printf '  ok   %s\n' "$*"; }
+ok(){    printf '  %sok%s   %s\n' "$C_GRN" "$C_OUT_OFF" "$*"; }
 skip(){  printf '  skip %s\n' "$*"; }
-warn(){  printf '  WARN %s\n' "$*" >&2; }
-fail(){  printf '  FAIL %s\n' "$*" >&2; exit 1; }
-begin_task(){ printf '\n== %s ==\n' "$*"; }
+warn(){  printf '  %sWARN %s%s\n' "$C_YEL" "$*" "$C_OFF" >&2; }
+fail(){  printf '  %sFAIL %s%s\n' "$C_RED" "$*" "$C_OFF" >&2; exit 1; }
+begin_task(){ printf '\n%s== %s ==%s\n' "$C_BLD" "$*" "$C_OUT_OFF"; }
 require_cmd(){ command -v "$1" >/dev/null 2>&1 || fail "missing command: $1${2:+ -- $2}"; }
 
 _on_err(){
@@ -47,7 +53,7 @@ _on_err(){
     i=$((i+1))
   done
 
-  printf '  FAILED rc=%s%s: %s\n         at %s\n' "$rc" "$pipe" "$cmd" "${chain:-${BASH_SOURCE[0]##*/}}" >&2
+  printf '  %sFAILED rc=%s%s: %s\n         at %s%s\n' "$C_RED" "$rc" "$pipe" "$cmd" "${chain:-${BASH_SOURCE[0]##*/}}" "$C_OFF" >&2
   trap _on_err ERR
 }
 

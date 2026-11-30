@@ -9,7 +9,7 @@ FORMS_RC_BUSY=4
 
 FORMS_ASIDE="move clinic/forms aside, then at once run clinic/scripts/update-forms.sh (or the installer task again), which takes a fresh clone. Until then OpenMRS cannot be recreated: its forms mount refuses a missing folder"
 
-forms_fail(){ local rc="$1"; shift; printf '  FAIL %s\n' "$*" >&2; exit "$rc"; }
+forms_fail(){ local rc="$1"; shift; printf '  %sFAIL %s%s\n' "${C_RED-}" "$*" "${C_OFF-}" >&2; exit "$rc"; }
 
 forms_folder_for(){ if [ -n "$1" ]; then printf '%s\n' "${FORMS_CLONE_DIR}/clinical_forms"; else printf '%s\n' "${FORMS_FROZEN_DIR}"; fi; }
 forms_read_only_for(){ if [ -n "$1" ]; then echo true; else echo false; fi; }
@@ -177,14 +177,14 @@ forms_lock(){
     elif [ -z "$pid" ] && [ -n "$(find "$l" -maxdepth 0 -mmin "+${FORMS_LOCK_STALE_MIN:-60}" 2>/dev/null)" ]; then
       warn "taking over ${l}: it names no run and is older than ${FORMS_LOCK_STALE_MIN:-60} min"
     else
-      printf '  FAIL another run is changing clinic/forms (pid %s holds %s); this run changed nothing. It runs again on the next schedule, or by hand once that run ends\n' "${pid:-starting}" "$l" >&2
+      printf '  %sFAIL another run is changing clinic/forms (pid %s holds %s); this run changed nothing. It runs again on the next schedule, or by hand once that run ends%s\n' "${C_RED-}" "${pid:-starting}" "$l" "${C_OFF-}" >&2
       return "$FORMS_RC_BUSY"
     fi
 
     if mv "$l" "${l}.stale.$$" 2>/dev/null; then
       if [ "$(cat "${l}.stale.$$/pid" 2>/dev/null || true)" != "$pid" ]; then
         { [ ! -e "$l" ] && mv "${l}.stale.$$" "$l"; } 2>/dev/null || rm -rf "${l}.stale.$$"
-        printf '  FAIL another run took over %s first; this run changed nothing\n' "$l" >&2
+        printf '  %sFAIL another run took over %s first; this run changed nothing%s\n' "${C_RED-}" "$l" "${C_OFF-}" >&2
         return "$FORMS_RC_BUSY"
       fi
 
@@ -192,7 +192,7 @@ forms_lock(){
     fi
   done
 
-  printf '  FAIL could not take %s\n' "$l" >&2
+  printf '  %sFAIL could not take %s%s\n' "${C_RED-}" "$l" "${C_OFF-}" >&2
   return "$FORMS_RC_BUSY"
 }
 
