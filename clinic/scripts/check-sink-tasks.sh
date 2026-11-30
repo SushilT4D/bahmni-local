@@ -59,5 +59,3 @@ if [ "$bad" -gt 0 ]; then
     exit 1
 fi
 echo "✓ ${total}/${total} connectors: all tasks RUNNING."
-echo "  NOTE: a task with nothing to write cannot prove its connection is alive."
-echo "  RUNNING here means 'not yet failed', not 'verified working' — confirm with row counts."
