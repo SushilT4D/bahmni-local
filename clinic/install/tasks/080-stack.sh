@@ -31,6 +31,30 @@ v="$(initializer_domains_verdict "${OPENMRS_INITIALIZER_DOMAINS:-${INITIALIZER_D
 ok "initializer domains: ${v#ok }"
 
 # initializer-guard:end
+# The seed holds the hub's password for the OpenMRS feed login, so it is set to this node's OPENMRS_ATOMFEED_PASSWORD
+# (sha512 of password + salt, hex) and any lockout from failed logins is cleared. This runs before OpenMRS starts:
+# OpenMRS caches users, so a change made while it runs is not seen until it restarts.
+# users is a [down] table: a later hub change to this login's row brings the hub's password back.
+case "${OPENMRS_ATOMFEED_USER}" in ''|*[!A-Za-z0-9._-]*) fail "OPENMRS_ATOMFEED_USER '${OPENMRS_ATOMFEED_USER}' must be letters, digits and . _ -" ;; esac
+MY="${COMPOSE_PROJECT_NAME}-bahmni-mysql-1"
+omrs_sql(){ ct exec -i "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N openmrs'; }
+compose up -d bahmni-mysql >/dev/null
+info "waiting up to 2 min for MySQL to answer"
+my_up=0; for i in $(seq 1 24); do mysql_ready "$MY" && { my_up=1; break; }; sleep 5; done
+[ "$my_up" = 1 ] || fail "MySQL is not answering: ${COMPOSE_CMD} logs bahmni-mysql"
+row="$(printf "select password, salt from users where username = '%s' and retired = 0;\n" "${OPENMRS_ATOMFEED_USER}" | omrs_sql | tr -d '\r')"
+[ -n "$row" ] || fail "OpenMRS has no active login '${OPENMRS_ATOMFEED_USER}' (OPENMRS_ATOMFEED_USER in clinic/.env)"
+have="${row%%$'\t'*}"; salt="${row#*$'\t'}"
+want="$(printf '%s%s' "${OPENMRS_ATOMFEED_PASSWORD}" "$salt" | shasum -a 512 | cut -d' ' -f1)"
+printf "delete p from user_property p join users u on u.user_id = p.user_id where u.username = '%s' and p.property in ('loginAttempts', 'lockoutTimestamp');\n" "${OPENMRS_ATOMFEED_USER}" | omrs_sql >/dev/null \
+  || fail "could not clear OpenMRS login ${OPENMRS_ATOMFEED_USER}'s lockout"
+if [ "$have" = "$want" ]; then skip "OpenMRS login ${OPENMRS_ATOMFEED_USER} already has OPENMRS_ATOMFEED_PASSWORD"
+else
+  printf "update users set password = '%s' where username = '%s';\n" "$want" "${OPENMRS_ATOMFEED_USER}" | omrs_sql >/dev/null \
+    || fail "could not set OpenMRS login ${OPENMRS_ATOMFEED_USER}'s password"
+  ok "OpenMRS login ${OPENMRS_ATOMFEED_USER} set to OPENMRS_ATOMFEED_PASSWORD (the seed held the hub's)"
+fi
+
 ( cd "${CLINIC_DIR}" && ${COMPOSE_CMD} --profile local --profile openelis up -d >/dev/null )
 ensure_stopped "$OC" && ok "odoo-connect parked until its markers are set" || fail "odoo-connect will not stay stopped: ${COMPOSE_CMD} ps odoo-connect"
 url="https://localhost/openmrs/ws/rest/v1/session"
@@ -55,24 +79,15 @@ omrs_login(){ # USER PASS -> 0 if OpenMRS authenticates them
   has_text "$reply" '"authenticated":true'
 }
 
-# The seed holds the hub's password for the feed login, so it is set to this node's OPENMRS_ATOMFEED_PASSWORD
-# (OpenMRS stores sha512 of password + salt, hex) and any lockout from failed logins is cleared.
-# users is a [down] table: a later hub change to this login's row brings the hub's password back.
-omrs_sql(){ ct exec -i "${COMPOSE_PROJECT_NAME}-bahmni-mysql-1" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N openmrs'; }
-if omrs_login "${OPENMRS_ATOMFEED_USER}" "${OPENMRS_ATOMFEED_PASSWORD}"; then skip "OpenMRS login ${OPENMRS_ATOMFEED_USER} already has OPENMRS_ATOMFEED_PASSWORD"
+if omrs_login "${OPENMRS_ATOMFEED_USER}" "${OPENMRS_ATOMFEED_PASSWORD}"; then ok "OpenMRS accepts OPENMRS_ATOMFEED_USER"
 else
-  case "${OPENMRS_ATOMFEED_USER}" in ''|*[!A-Za-z0-9._-]*) fail "OPENMRS_ATOMFEED_USER '${OPENMRS_ATOMFEED_USER}' must be letters, digits and . _ -" ;; esac
-  salt="$(printf "select salt from users where username = '%s' and retired = 0;\n" "${OPENMRS_ATOMFEED_USER}" | omrs_sql | tr -d '\r')"
-  [ -n "$salt" ] || fail "OpenMRS has no active login '${OPENMRS_ATOMFEED_USER}' (OPENMRS_ATOMFEED_USER in clinic/.env)"
-  hash="$(printf '%s%s' "${OPENMRS_ATOMFEED_PASSWORD}" "$salt" | shasum -a 512 | cut -d' ' -f1)"
-  printf "update users set password = '%s' where username = '%s';
-delete p from user_property p join users u on u.user_id = p.user_id where u.username = '%s' and p.property in ('loginAttempts', 'lockoutTimestamp');\n" \
-    "$hash" "${OPENMRS_ATOMFEED_USER}" "${OPENMRS_ATOMFEED_USER}" | omrs_sql >/dev/null \
-    || fail "could not set OpenMRS login ${OPENMRS_ATOMFEED_USER}'s password"
-  info "waiting up to 1 min for OpenMRS to accept the new password"
-  ok_omrs=0; for i in $(seq 1 6); do omrs_login "${OPENMRS_ATOMFEED_USER}" "${OPENMRS_ATOMFEED_PASSWORD}" && { ok_omrs=1; break; }; sleep 10; done
-  [ "$ok_omrs" = 1 ] || fail "OpenMRS still refuses ${OPENMRS_ATOMFEED_USER} after its password was set to OPENMRS_ATOMFEED_PASSWORD: ${COMPOSE_CMD} logs openmrs"
-  ok "OpenMRS login ${OPENMRS_ATOMFEED_USER} set to OPENMRS_ATOMFEED_PASSWORD (the seed held the hub's)"
+  info "OpenMRS refuses ${OPENMRS_ATOMFEED_USER} with the password it holds on disk: it cached the login before the change; restarting it once"
+  ct restart "$OM" >/dev/null || fail "could not restart ${OM}"
+  info "waiting up to $((boot_s/60)) min for OpenMRS to answer again"
+  rc=0; wait_for_http_or_restart "$url" "$boot_s" "$OM" || rc=$?
+  [ "$rc" = 0 ] || fail "OpenMRS did not come back after its restart: ${COMPOSE_CMD} logs openmrs proxy"
+  omrs_login "${OPENMRS_ATOMFEED_USER}" "${OPENMRS_ATOMFEED_PASSWORD}" && ok "OpenMRS accepts OPENMRS_ATOMFEED_USER after its restart" \
+    || fail "OpenMRS refuses ${OPENMRS_ATOMFEED_USER} even after a restart, though its stored password matches OPENMRS_ATOMFEED_PASSWORD: ${COMPOSE_CMD} logs openmrs"
 fi
 
 odoo_login_ok(){
