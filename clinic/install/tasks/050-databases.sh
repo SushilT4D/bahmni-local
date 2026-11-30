@@ -211,6 +211,16 @@ pg_source(){ # DB -> its dump on stdout
                 | perl -pe 'if ($c) { $c = 0 if /^\\\.$/; next } s/(?<![\w"])system_user(?![\w"])/"system_user"/g; $c = 1 if /^COPY .* FROM stdin;$/' ;;
   esac
 }
+# Odoo, odoo-connect and OpenELIS, when running, are stopped while their databases are loaded and Odoo's asset rows
+# dropped, and started again once this task is done with Postgres: a running Odoo keeps serving the asset bundles
+# it cached, which then answer 404.
+pg_apps_stopped=""
+for c in odoo odoo-connect openelis; do
+  c="${COMPOSE_PROJECT_NAME}-${c}-1"
+  [ "$(ct inspect --format '{{.State.Running}}' "$c" 2>/dev/null || printf false)" = true ] || continue
+  ensure_stopped "$c" && ok "${c} stopped while its database is prepared" || fail "${c} will not stop: ${COMPOSE_CMD} ps"
+  pg_apps_stopped="${pg_apps_stopped} ${c}"
+done
 for db in odoo openelis; do
   if pg_loaded "$db"; then skip "database $db exists"; else
     ct image exists "$(pg_image "$db")" || ct pull -q "$(pg_image "$db")" >/dev/null || fail "could not pull $(pg_image "$db")"
@@ -241,6 +251,7 @@ fi
 # odoo-assets:begin
 n="$(printf '%s\n' "delete from ir_attachment where res_model='ir.ui.view' and name like '%assets%'" | ct exec -i "$PG" psql -U postgres -d odoo -At 2>/dev/null | sed -nE 's/^DELETE ([0-9]+)$/\1/p')"
 ok "odoo: dropped ${n:-0} asset-bundle attachment row(s) from the seed; Odoo rebuilds them on first request"
+for c in ${pg_apps_stopped}; do ct start "$c" >/dev/null && ok "${c} started again" || fail "${c} would not start again: ${COMPOSE_CMD} logs ${c}"; done
 
 # odoo-assets:end
 PG_CONTAINER="$PG" bash scripts/create-odoo-sink-role.sh
