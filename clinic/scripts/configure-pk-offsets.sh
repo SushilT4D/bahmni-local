@@ -66,7 +66,7 @@ resolve_container() {
 
 # No -i: the tables loop reads TABLES_FILE on stdin; podman exec -i would drain it.
 mysql_exec() {
-  podman exec "${MYSQL_CONTAINER}" mysql -N -uroot -p"${ROOT_PASSWORD}" "${DB_NAME}" "$@" </dev/null
+  podman exec -e MYSQL_PWD="${ROOT_PASSWORD}" "${MYSQL_CONTAINER}" mysql -N -uroot "${DB_NAME}" "$@" </dev/null
 }
 
 mysql_exec_sql() {

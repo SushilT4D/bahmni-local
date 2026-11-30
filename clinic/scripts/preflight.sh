@@ -89,7 +89,7 @@ fi
 # --- MySQL wait_timeout -----------------------------------------------------
 # Password read from the container's own env, so it never appears out here.
 if [ -n "$MY" ]; then
-  wt=$("$CT" exec "$MY" sh -c 'mysql -N -uroot -p"$MYSQL_ROOT_PASSWORD" -e "select @@global.wait_timeout"' 2>/dev/null)
+  wt=$("$CT" exec "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -N -uroot -e "select @@global.wait_timeout"' 2>/dev/null)
   [ -n "$wt" ] && { [ "$wt" -ge "$WAIT_FLOOR" ] \
     && ok "mysql wait_timeout $wt" || bad "mysql wait_timeout $wt < $WAIT_FLOOR (an idle sink connection would die)"; }
 else bad "mysql service '$MYSQL_SERVICE' not running"; fi

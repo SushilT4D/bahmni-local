@@ -14,7 +14,7 @@ setup_compose; cd "${CLINIC_DIR}"
 E="${CLINIC_DIR}/.env"; set -a; . "$E"; set +a
 MY="${COMPOSE_PROJECT_NAME}-bahmni-mysql-1"
 PG="${COMPOSE_PROJECT_NAME}-bahmni-postgres-1"
-mysql_root(){ ct exec -i "$MY" sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -N'; }
+mysql_root(){ ct exec -i "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N'; }
 
 . "${INSTALL_DIR}/state.sh"
 CLINICS_JSON="${CLINICS_JSON}" MYSQL_CONTAINER="$MY" SEED_MANIFEST="${STATE_FILE}" bash scripts/configure-pk-offsets.sh >/dev/null
