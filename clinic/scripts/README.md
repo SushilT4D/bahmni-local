@@ -123,7 +123,7 @@ MySQL `wait_timeout` floor, PG slot retention, Kafka, connector task states),
 `check-sink-tasks.sh`, `check-sink-connectors.sh`, `check-source-connectors.sh`,
 `check-mirrormaker.sh`, `check-schema-history.sh`, `check-odoo-roundtrip.sh`
 (writes one partner and reads it back through Odoo's API),
-`trace-change.sh`, `test-replication.sh`.
+`trace-change.sh`.
 
 > `preflight.sh` runs **entirely on this node** and opens no connections. The
 > fan-out across nodes is the operator's own tooling, outside this repo — it
