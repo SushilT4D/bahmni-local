@@ -28,8 +28,8 @@ DRY="${DRY:-0}"
 PROFILES="--profile local --profile debezium --profile openelis"
 
 # Colour only on a terminal, and never with NO_COLOR set.
-C_RED=''; C_YEL=''; C_GRN=''; C_BLD=''; C_OFF=''
-if [ -z "${NO_COLOR:-}" ] && [ -t 2 ]; then C_RED=$'\033[31m'; C_YEL=$'\033[33m'; C_OFF=$'\033[0m'; fi
+C_RED=''; C_ORG=''; C_GRN=''; C_BLD=''; C_OFF=''
+if [ -z "${NO_COLOR:-}" ] && [ -t 2 ]; then C_RED=$'\033[31m'; C_ORG=$'\033[38;5;208m'; C_OFF=$'\033[0m'; fi
 if [ -z "${NO_COLOR:-}" ] && [ -t 1 ]; then C_GRN=$'\033[32m'; C_BLD=$'\033[1m'; fi
 C_OUT_OFF=''; [ -z "$C_GRN" ] || C_OUT_OFF=$'\033[0m'
 
@@ -37,7 +37,7 @@ log(){   printf '%s\n' "$*"; }
 info(){  printf '  %s\n' "$*"; }
 ok(){    printf '  %sok%s   %s\n' "$C_GRN" "$C_OUT_OFF" "$*"; }
 skip(){  printf '  skip %s\n' "$*"; }
-warn(){  printf '  %sWARN %s%s\n' "$C_YEL" "$*" "$C_OFF" >&2; }
+warn(){  printf '  %sWARN %s%s\n' "$C_ORG" "$*" "$C_OFF" >&2; }
 fail(){  printf '  %sFAIL %s%s\n' "$C_RED" "$*" "$C_OFF" >&2; exit 1; }
 begin_task(){ printf '\n%s== %s ==%s\n' "$C_BLD" "$*" "$C_OUT_OFF"; }
 require_cmd(){ command -v "$1" >/dev/null 2>&1 || fail "missing command: $1${2:+ -- $2}"; }
