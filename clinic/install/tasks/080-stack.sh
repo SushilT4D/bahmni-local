@@ -90,6 +90,7 @@ bash scripts/start-lab-result-reader.sh || fail "OpenMRS's lab-result reader was
 # res_users is node-local (sync/unsynced-allowlist.conf), so the feed login's password is set to this node's
 # ODOO_ATOMFEED_PASSWORD, hashed by Odoo's own passlib context.
 ODC="${COMPOSE_PROJECT_NAME}-odoo-1"
+info "waiting up to 2 min for Odoo to answer"
 up=0; for i in $(seq 1 12); do curl -s --max-time 5 -o /dev/null "http://localhost:${ODOO_PORT:-8069}/web/webclient/version_info" -H 'Content-Type: application/json' -d '{}' && { up=1; break; }; sleep 10; done
 [ "$up" = 1 ] || fail "Odoo is not answering on :${ODOO_PORT:-8069}: ${COMPOSE_CMD} logs odoo"
 n_user="$(ct exec "$OD" psql -U postgres -d odoo -Atc "select count(*) from res_users where login = '${ODOO_ATOMFEED_USER}' and active" < /dev/null)"
@@ -102,11 +103,13 @@ else
     || fail "could not set Odoo login ${ODOO_ATOMFEED_USER}'s password"
   ok "Odoo login ${ODOO_ATOMFEED_USER} set to ODOO_ATOMFEED_PASSWORD (the seed held the hub's)"
 fi
+info "waiting up to 2 min for Odoo to accept ODOO_ATOMFEED_USER"
 ok_odoo=0; for i in $(seq 1 12); do odoo_login_ok && { ok_odoo=1; break; }; sleep 10; done
 [ "$ok_odoo" = 1 ] && ok "Odoo accepts ODOO_ATOMFEED_USER" \
   || fail "Odoo refuses the Odoo feed user's password in clinic/.env (or Odoo is not answering on :${ODOO_PORT:-8069}): the hub's credential may have changed after install. Call the operator"
 ( cd "${CLINIC_DIR}" && ${COMPOSE_CMD} --profile local up -d odoo-connect >/dev/null )
 r0="$(ct inspect --format '{{.RestartCount}}' "$OC" 2>/dev/null || printf 0)"
+info "watching odoo-connect for 2 min: it must not restart or replay old events"
 sleep 120
 
 state="$(ct inspect --format '{{.State.Running}} {{.RestartCount}}' "$OC" 2>/dev/null || printf 'false 0')"

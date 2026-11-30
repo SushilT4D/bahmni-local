@@ -37,7 +37,9 @@ bash scripts/set-schema-history-retention.sh "${CT}" >/dev/null
 bash scripts/register-connectors.sh odoo-source-connector clinlims-source-connector odoo-clinic-sink-all clinlims-clinic-sink-all >/dev/null
 ok "OpenELIS down sink registered: keeps the hub's lab test catalogue and lab accounts, and the result, analysis and sample rows routed to this clinic (residue ${BHS_SITE_NUMBER})"
 
+info "adding the Postgres slot heartbeats; the two sources restart (about 30 s)"
 bash scripts/apply-slot-heartbeat.sh "${CT}" "${COMPOSE_PROJECT_NAME}-bahmni-postgres-1" postgres odoo-source-connector clinlims-source-connector >/dev/null
+info "registering the MySQL down sink (about 15 s)"
 bash scripts/register-connectors.sh 'mysql-local-sink-*' >/dev/null
 
 JQ_FAILED_TASK_IDS='to_entries[] | .key as $c | (.value.status.tasks[]? | select(.state=="FAILED") | "\($c) \(.id)")'
@@ -57,6 +59,7 @@ JQ_NOT_RUNNING='to_entries[] | select((.value.status.tasks | length) == 0 or (.v
 JQ_FAILED='to_entries[] | select(.value.status.tasks | any(.state == "FAILED")) | .key'
 tasks_s="${CONNECT_TASKS_TIMEOUT_S:-600}"
 bad=""
+info "waiting up to $((tasks_s/60)) min for every connector task to be RUNNING (CONNECT_TASKS_TIMEOUT_S overrides)"
 for i in $(seq 1 $((tasks_s/15))); do
   sleep 15
   st="$(curl -s --max-time 10 'localhost:8083/connectors?expand=status' || true)"
@@ -123,6 +126,7 @@ else
     if cloud_tls; then printf 'ssl.truststore.location=/tmp/twin-guard.p12\nssl.truststore.type=PKCS12\nssl.truststore.password=%s\n' "${REMOTE_KAFKA_SSL_TRUSTSTORE_PASSWORD}"; fi
   } | ct exec -i kafka sh -c 'umask 077; cat > /tmp/twin-guard.properties'
   hb_read(){ ct exec kafka kafka-get-offsets --bootstrap-server "${REMOTE_KAFKA_BOOTSTRAP_SERVERS}" --command-config /tmp/twin-guard.properties --topic "$hb_topic" 2>&1 | twin_offset "$hb_topic"; }
+  info "watching the hub for 20 s for another node sending as ${BHS_LOCATION}"
   o1="$(hb_read || true)"; sleep 20; o2="$(hb_read || true)"
   twin_quiet=0
   case "$(twin_state "$o1" "$o2")" in
@@ -157,6 +161,7 @@ else
         ct exec kafka kafka-topics --bootstrap-server "${REMOTE_KAFKA_BOOTSTRAP_SERVERS}" --command-config /tmp/twin-guard.properties --delete --topic "$offsets_topic" >/dev/null 2>&1 \
           || fail "could not delete ${offsets_topic} on the hub (${REMOTE_KAFKA_BOOTSTRAP_SERVERS})"
         gone=0
+        info "waiting up to 1 min for the hub to drop ${offsets_topic}"
         for i in $(seq 1 12); do
           ct exec kafka kafka-topics --bootstrap-server "${REMOTE_KAFKA_BOOTSTRAP_SERVERS}" --command-config /tmp/twin-guard.properties --list 2>/dev/null | grep -qx "$offsets_topic" || { gone=1; break; }
           sleep 5
@@ -182,12 +187,14 @@ done
 
 ok "up topics exist before MirrorMaker starts ($(printf '%s\n' "$up_topics" | grep -c .))"
 ( cd "${CLINIC_DIR}" && ${COMPOSE_CMD} --profile debezium up -d mirrormaker-connect >/dev/null )
+info "watching MirrorMaker for 2 min: it must reach the hub without expiring records"
 sleep 120
 exp="$(ct logs mirrormaker-connect 2>&1 | grep -c Expiring || true)"
 [ "${exp:-0}" = 0 ] && ok "mirrormaker: 0 expiring records after two minutes" || fail "mirrormaker is expiring records (${exp}) -- the hub is not reachable at ${REMOTE_KAFKA_BOOTSTRAP_SERVERS}"
 
 odoo_topic="$(printf '%s\n' "$up_topics" | grep '\.odoo\.all$' | head -1)"
 assigned=0
+info "waiting up to 2 min for MirrorMaker to pick up ${odoo_topic}"
 for i in $(seq 1 12); do
   ct logs mirrormaker-connect 2>&1 | grep -E "replicating [0-9]+ topic-partitions ${BHS_LOCATION}->cloud:.*${odoo_topic}-0" >/dev/null 2>&1 && { assigned=1; break; }
   sleep 10

@@ -12,6 +12,7 @@ compose up -d bahmni-mysql bahmni-postgres >/dev/null
 
 hm=0
 hp=0
+info "waiting up to 5 min for MySQL and Postgres to answer"
 for i in $(seq 1 60); do
   mysql_ready "$MY" && hm=1   # authenticated, over TCP: a ping passes against the image's temporary init server
   ct exec "$PG" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && hp=1   # over TCP: the postgres image's init server listens on the socket only

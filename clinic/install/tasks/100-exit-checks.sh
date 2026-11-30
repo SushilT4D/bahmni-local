@@ -19,6 +19,7 @@ lan_get "$N" /openmrs/ws/rest/v1/session | grep -q '"authenticated"' && ok "http
 elis_boot_s="${OPENELIS_BOOT_TIMEOUT_S:-300}"
 elis_up=0
 elis_code=""
+info "waiting up to $((elis_boot_s/60)) min for OpenELIS to answer (OPENELIS_BOOT_TIMEOUT_S overrides)"
 for i in $(seq 1 $((elis_boot_s / 10))); do
   elis_out="$(curl -sk -L --max-time 30 --resolve "$N:443:127.0.0.1" -w '\n%{http_code}' "https://$N/openelis/" 2>/dev/null || true)"
   elis_code="${elis_out##*$'\n'}"
@@ -35,6 +36,7 @@ fi
 odoo_boot_s="${ODOO_BOOT_TIMEOUT_S:-120}"
 odoo_up=0
 odoo_last_code=""
+info "waiting up to $((odoo_boot_s/60)) min for Odoo to answer (ODOO_BOOT_TIMEOUT_S overrides)"
 for i in $(seq 1 $((odoo_boot_s / 10))); do
   odoo_last_code="$(lan_code "$O" /web/login)"; [ "$odoo_last_code" = 200 ] && { odoo_up=1; break; }; sleep 10
 done
