@@ -62,12 +62,14 @@ forms_key_verdict(){
   printf 'ok deploy key %s\n' "$k"
 }
 
+# Post-quantum key exchange is left out: its large first packet gets mangled on some clinic networks
+# and the handshake hangs with kex_protocol_error: type 30 seq 1.
+FORMS_SSH_KEX='-mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com'
+
 forms_git(){
-  if [ -n "${FORMS_REPO_KEY:-}" ]; then
-    GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -i ${FORMS_REPO_KEY} -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" git "$@"
-  else
-    GIT_TERMINAL_PROMPT=0 git "$@"
-  fi
+  local ssh_cmd="ssh -o KexAlgorithms=${FORMS_SSH_KEX} -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+  [ -z "${FORMS_REPO_KEY:-}" ] || ssh_cmd="${ssh_cmd} -i ${FORMS_REPO_KEY} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+  GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="$ssh_cmd" git "$@"
 }
 
 forms_upstream_verdict(){
