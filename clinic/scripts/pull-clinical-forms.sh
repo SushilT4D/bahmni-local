@@ -3,6 +3,7 @@
 # Copies the hub's form files (/home/bahmni/clinical_forms in its OpenMRS container, translations/ included)
 # into clinic/bahmni_home/clinical_forms, the copy clinics mount when no forms repo is configured.
 # Files are added or updated, never deleted: observations saved with an old form version need its file.
+# Forms without a translations/<uuid>.json get English translations generated from their labels.
 # The hub is the host in clinic/.env's REMOTE_KAFKA_BOOTSTRAP_SERVERS; the container defaults to the
 # hub's one running OpenMRS (not its database).
 set -euo pipefail
@@ -34,4 +35,5 @@ while IFS= read -r f; do
 done < <(find "$TMP/clinical_forms" -type f | sort)
 
 echo "clinical_forms from $HOST:$CONTAINER: $added added, $changed updated, $same unchanged -> ${DEST}"
+python3 "${CLINIC_DIR}/scripts/generate-form-translations.py" --forms-dir "$DEST"
 echo "Commit clinic/bahmni_home/clinical_forms; each clinic gets the files when it pulls and reruns --from 075."
