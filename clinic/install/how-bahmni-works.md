@@ -1659,7 +1659,7 @@ scripts/recreate-openmrs.sh does before it recreates OpenMRS.
 
 The FIRST boot is the long one: the Initializer loads the masterdata CSVs into
 the seeded database once (checksums persist under CONTAINER_DATA_PATH, later
-boots skip them). Measured: 17 min on Rawach, 36 min on manpur's 1-vCPU VM --
+boots skip them). Measured: about 17 min, 36 min on manpur's 1-vCPU VM --
 which a fixed 25 min budget cut off while OpenMRS was still starting.
 
 > Before: `boot_s="${OPENMRS_BOOT_TIMEOUT_S:-3600}"`
