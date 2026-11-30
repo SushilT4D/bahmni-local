@@ -28,10 +28,7 @@ ${BHS_LOCATION}->cloud.topics = ${KAFKA_TOPIC_PATTERNS}
 # ten minutes.
 refresh.topics.interval.seconds = 60
 
-# Topics to replicate (regex pattern)
-# Topics come from sync/tables/*.conf (setup-mirrormaker.sh) - use specific topics for better control
-# Format: server-name.database.table1,server-name.database.table2
-# Example: bahmni-local\.openmrs\.(person|patient|visit)
+# Topics to replicate: one per application database, <server>.<openmrs|odoo|clinlims>.all (setup-mirrormaker.sh)
 
 # Consumer configuration (reads from local Kafka)
 ${BHS_LOCATION}.consumer.bootstrap.servers = kafka:29092
