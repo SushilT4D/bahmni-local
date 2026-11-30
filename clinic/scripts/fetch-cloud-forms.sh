@@ -7,6 +7,7 @@ REPO_DIR="${REPO_DIR:-$(cd "${HERE}/../.." && pwd)}"; export REPO_DIR
 usage(){ cat <<'EOF2'
 Usage: clinic/scripts/fetch-cloud-forms.sh [--apply] [--key FILE] [--out DIR] [--openmrs NAME] [--mysql NAME]
   --apply         copy missing or changed form files into the clinic's forms folder (never deletes),
+                  write English translations for forms that have none,
                   then upsert the cloud's form and form_resource rows into the clinic database
   --key FILE      ssh identity for ubuntu@<REMOTE_KAFKA_BOOTSTRAP_SERVERS host>
   --out DIR       where to save the fetch (default clinic/cloud-forms/<timestamp>)
@@ -117,6 +118,7 @@ while IFS= read -r f; do
   mkdir -p "$(dirname "$LOCAL_FORMS/$f")" && cp "$OUT/clinical_forms/$f" "$LOCAL_FORMS/$f" && chmod 644 "$LOCAL_FORMS/$f" || fail "could not write ${LOCAL_FORMS}/${f}"
 done < <(cd "$OUT/clinical_forms" && find . -type f | sed 's|^\./||' | sort)
 ok "files applied to ${LOCAL_FORMS}: ${added} added, ${changed} updated"
+python3 "${HERE}/generate-form-translations.py" --forms-dir "$LOCAL_FORMS" || fail "could not generate the missing translations in ${LOCAL_FORMS}/translations"
 
 local_mysql(){ ct exec -i "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N -B --default-character-set=utf8mb4 openmrs'; }
 stage(){
@@ -152,4 +154,3 @@ SQL
 } | local_mysql)" || fail "the form rows could not be written to ${MY}; the transaction was rolled back"
 set -- $counts
 ok "form rows: $1 added, $(( ($2 - $1) / 2 )) updated; form_resource rows: $3 added, $(( ($4 - $3) / 2 )) updated"
-info "OpenMRS was not restarted: it reads a form's file when the form is opened"
