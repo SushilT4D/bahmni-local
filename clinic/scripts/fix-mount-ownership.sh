@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fix ownership of writable bind mounts before services start.
+# Make writable bind mounts writable by the user each service image runs as, before services start.
 # Usage: scripts/fix-mount-ownership.sh
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -57,16 +57,16 @@ for name in services:
 PY
 )"
 
-# Never chown directories containing tracked files.
+# Never touch directories containing tracked files.
 tracked_dir(){
   command -v git >/dev/null 2>&1 || return 1
   [ -n "$(git -C "${CLINIC_DIR}" ls-files -- "$1" 2>/dev/null || true)" ]
 }
 
-# owner_of DIR : "uid gid" (macOS stat), empty on error.
-owner_of(){ stat -f '%u %g' "$1" 2>/dev/null || true; }
+# can_write IMAGE DIR : the image's own user creates and removes a file in DIR.
+can_write(){ ct run --rm --entrypoint sh -v "${2}:/fix" "$1" -c 'f=/fix/.write-probe.$$; touch "$f" && rm -f "$f"' >/dev/null 2>&1; }
 
-prev_service=""; svc_uid=""; svc_gid=""; svc_root=0
+prev_service=""; svc_uid=""; svc_root=0
 while true; do
   # EOF ends the generated mount list normally.
   IFS=$'\t' read -r kind a b c || break
@@ -82,42 +82,28 @@ while true; do
         skip "${service}: ${rel} holds git-tracked files -- left to the login user"
         continue
       fi
+      if [ "${DRY}" = 1 ]; then
+        info "would check ${service} can write ${rel} (image ${image})"
+        continue
+      fi
       if [ "$service" != "$prev_service" ]; then
         prev_service="$service"; svc_root=0
-        if [ "${DRY}" = 1 ]; then
-          svc_uid=""; svc_gid=""
-        else
-          svc_uid="$(ct run --rm --entrypoint id "$image" -u 2>/dev/null || true)"
-          svc_gid="$(ct run --rm --entrypoint id "$image" -g 2>/dev/null || true)"
-          if [ -z "$svc_uid" ] || [ -z "$svc_gid" ]; then
-            fail "${service}: could not read the uid/gid ${image} runs as (${CT} run --rm --entrypoint id ${image} -u/-g)"
-          fi
-          if [ "$svc_uid" = 0 ]; then
-            svc_root=1
-            skip "${service}: image runs as root (uid 0) -- nothing to fix"
-          fi
+        svc_uid="$(ct run --rm --entrypoint id "$image" -u 2>/dev/null || true)"
+        [ -n "$svc_uid" ] || fail "${service}: could not read the uid ${image} runs as (${CT} run --rm --entrypoint id ${image} -u)"
+        if [ "$svc_uid" = 0 ]; then
+          svc_root=1
+          skip "${service}: image runs as root (uid 0) -- nothing to fix"
         fi
       fi
-      if [ "${DRY}" = 1 ]; then
-        info "would chown ${service}: ${rel} (image ${image})"
-        continue
-      fi
       [ "$svc_root" = 1 ] && continue
-      read -r cur_u cur_g <<<"$(owner_of "$dir")"
-      if [ "$cur_u" = "$svc_uid" ] && [ "$cur_g" = "$svc_gid" ]; then
-        skip "${service}: ${rel} already ${svc_uid}:${svc_gid}"
+      if can_write "$image" "$dir"; then
+        ok "${service}: uid ${svc_uid} can write ${rel}"
         continue
       fi
-      ct run --rm -u 0 --entrypoint chown -v "${dir}:/fix" "$image" -R "${svc_uid}:${svc_gid}" /fix >/dev/null 2>&1 || true
-      read -r new_u new_g <<<"$(owner_of "$dir")"
-      if [ "$new_u" = "$svc_uid" ] && [ "$new_g" = "$svc_gid" ]; then
-        ok "${service}: ${rel} -> ${svc_uid}:${svc_gid}"
-      else
-        # Rootless podman over virtiofs does not map host-side ownership 1:1;
-        # a chown that does not take here is a known limit, not a defect to
-        # stop the install over.
-        warn "${service}: ${rel} chown to ${svc_uid}:${svc_gid} did not take (now ${new_u:-?}:${new_g:-?}) -- rootless podman/virtiofs does not map ownership 1:1; leaving as is"
-      fi
+      # virtiofs keeps the Mac's owner, so the folder is opened to every user instead of chowned.
+      chmod -R a+rwX "$dir" || fail "${service}: could not chmod ${rel}"
+      can_write "$image" "$dir" || fail "${service}: uid ${svc_uid} still cannot write ${rel} after chmod -R a+rwX"
+      ok "${service}: ${rel} opened to all users; uid ${svc_uid} can write it"
       ;;
   esac
 done <<EOF
