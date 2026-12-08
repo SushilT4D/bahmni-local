@@ -179,10 +179,12 @@ decides which forms a clinic shows, but cannot run code on a clinic.
 **Without a forms repo** (both empty) the node mounts the frozen copy tracked
 in this repo, `clinic/bahmni_home/clinical_forms`, read-write. Its source is the
 hub's `/home/bahmni/clinical_forms` (the form builder writes there; no image
-carries the files): `clinic/scripts/pull-clinical-forms.sh` adds the hub's new
-and changed files (the hub is the host in `REMOTE_KAFKA_BOOTSTRAP_SERVERS`), then
-commit them. That is a
-transition: it goes once every node runs from the forms repo.
+carries the files): `clinic/scripts/fetch-cloud-forms.sh --pull` adds the hub's
+new and changed files (the hub is the host in `REMOTE_KAFKA_BOOTSTRAP_SERVERS`),
+without deleting old versions or changing database rows. Review and commit the
+files. That is a transition: it goes once every node runs from the forms repo.
+The same script can fetch and compare a snapshot, or use `--apply` to also
+upsert the hub's `form` and `form_resource` rows.
 
 `clinic/forms` only moves forward. A checkout with local edits, with commits the
 forms repo lacks, or cloned from another URL is refused. To start again from

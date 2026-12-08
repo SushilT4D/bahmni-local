@@ -5,7 +5,10 @@ CLINIC_DIR="${CLINIC_DIR:-$(cd "${HERE}/.." && pwd)}"; export CLINIC_DIR
 REPO_DIR="${REPO_DIR:-$(cd "${HERE}/../.." && pwd)}"; export REPO_DIR
 . "${HERE}/../install/lib.sh"
 usage(){ cat <<'EOF2'
-Usage: clinic/scripts/fetch-cloud-forms.sh [--apply] [--key FILE] [--out DIR] [--openmrs NAME] [--mysql NAME]
+Usage: clinic/scripts/fetch-cloud-forms.sh [--pull | --apply] [--key FILE] [--out DIR] [--openmrs NAME] [--mysql NAME] [<openmrs-container>]
+  (default)       fetch a snapshot and compare it with the clinic; make no changes
+  --pull          add or update files in the clinic's forms folder, never delete;
+                  generate English translations for forms that have none; do not change database rows
   --apply         copy missing or changed form files into the clinic's forms folder (never deletes),
                   write English translations for forms that have none,
                   then upsert the cloud's form and form_resource rows into the clinic database
@@ -17,18 +20,26 @@ Usage: clinic/scripts/fetch-cloud-forms.sh [--apply] [--key FILE] [--out DIR] [-
 EOF2
 }
 trap 'rc=$?; [ "$rc" = 0 ] || { echo >&2; usage >&2; }' EXIT
-OUT=""; R_OMRS=""; R_MY=""; KEY=""; APPLY=0
+OUT=""; R_OMRS=""; R_MY=""; KEY=""; APPLY=0; PULL=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    --pull) PULL=1; shift ;;
     --apply) APPLY=1; shift ;;
     --key) KEY="${2:?--key needs a file}"; shift 2 ;;
     --out) OUT="${2:?--out needs a directory}"; shift 2 ;;
     --openmrs) R_OMRS="${2:?--openmrs needs a name}"; shift 2 ;;
     --mysql) R_MY="${2:?--mysql needs a name}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
-    *) fail "unknown argument: $1" ;;
+    -* ) fail "unknown argument: $1" ;;
+    *)
+      [ -z "$R_OMRS" ] || fail "OpenMRS container was specified more than once"
+      R_OMRS="$1"; shift ;;
   esac
 done
+
+[ "$APPLY" = 0 ] || [ "$PULL" = 0 ] || fail "--pull and --apply cannot be used together"
+[ "$PULL" = 0 ] || [ -z "$OUT" ] || fail "--out is only used for a fetch-and-compare run"
+[ "$PULL" = 0 ] || [ -z "$R_MY" ] || fail "--mysql is not used with --pull"
 
 E="${CLINIC_DIR}/.env"
 [ -f "$E" ] || fail "no ${E}: this is not an installed node"
@@ -37,17 +48,55 @@ LOCAL_FORMS="$(env_get "$E" FORMS_DIR)"; LOCAL_FORMS="${LOCAL_FORMS:-${CLINIC_DI
 if [ "$APPLY" = 1 ]; then
   [ "$(env_get "$E" FORMS_READ_ONLY)" != true ] || fail "the forms folder ${LOCAL_FORMS} is mounted read-only from a forms repo; update that repo, then clinic/scripts/update-forms.sh"
   [ -d "$LOCAL_FORMS" ] || fail "no forms folder ${LOCAL_FORMS}"
+elif [ "$PULL" = 1 ]; then
+  [ "$(env_get "$E" FORMS_READ_ONLY)" != true ] || fail "the forms folder ${LOCAL_FORMS} is mounted read-only from a forms repo; update that repo, then clinic/scripts/update-forms.sh"
 fi
 [ -n "$HOST" ] || fail "REMOTE_KAFKA_BOOTSTRAP_SERVERS is not set in ${E}"
 HOST="ubuntu@${HOST}"
 r(){ if [ -n "$KEY" ]; then ssh -i "$KEY" -o IdentitiesOnly=yes "$HOST" "$@"; else ssh "$HOST" "$@"; fi; }
-OUT="${OUT:-${CLINIC_DIR}/cloud-forms/$(date +%Y%m%d-%H%M%S)}"
-mkdir -p "$OUT"
+
+copy_form_files(){
+  local source_dir="$1" dest_dir="$2" set_mode="$3" f rel
+  COPY_ADDED=0; COPY_CHANGED=0; COPY_SAME=0
+  mkdir -p "$dest_dir" || fail "could not create forms folder ${dest_dir}"
+  while IFS= read -r f; do
+    rel="${f#"$source_dir/"}"
+    if [ ! -e "$dest_dir/$rel" ]; then COPY_ADDED=$((COPY_ADDED + 1))
+    elif cmp -s "$f" "$dest_dir/$rel"; then COPY_SAME=$((COPY_SAME + 1)); continue
+    else COPY_CHANGED=$((COPY_CHANGED + 1)); fi
+    mkdir -p "$(dirname "$dest_dir/$rel")" || fail "could not create folder for ${dest_dir}/${rel}"
+    cp "$f" "$dest_dir/$rel" || fail "could not copy ${rel} into ${dest_dir}"
+    [ "$set_mode" = 0 ] || chmod 644 "$dest_dir/$rel" || fail "could not set permissions on ${dest_dir}/${rel}"
+    [ "$set_mode" = 1 ] || printf '  %s\n' "$rel"
+  done < <(find "$source_dir" -type f | sort)
+}
 
 names="$(r "sudo -n docker ps --format '{{.Names}}'")" || fail "could not list containers on ${HOST} (ssh, then sudo -n docker ps)"
 [ -n "$R_OMRS" ] || R_OMRS="$(printf '%s\n' "$names" | grep -i openmrs | grep -viE 'db|mysql' | head -1)"
-[ -n "$R_MY" ]   || R_MY="$(printf '%s\n' "$names" | grep -iE 'mysql|openmrs.*db' | head -1)"
 [ -n "$R_OMRS" ] || fail "no OpenMRS container on ${HOST}: pass --openmrs"
+[[ "$R_OMRS" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || fail "invalid OpenMRS container name: ${R_OMRS}"
+
+if [ "$PULL" = 1 ]; then
+  TMP="$(mktemp -d)"
+  trap 'rm -rf "$TMP"' EXIT
+  r "sudo -n docker cp ${R_OMRS}:/home/bahmni/clinical_forms -" | tar -C "$TMP" -xf - \
+    || fail "could not copy /home/bahmni/clinical_forms from ${R_OMRS}"
+  [ -d "$TMP/clinical_forms" ] || fail "no clinical_forms came back from ${HOST}:${R_OMRS}"
+  links="$(find "$TMP/clinical_forms" -type l)"
+  [ -z "$links" ] || fail "refused: the hub folder holds symlinks, which OpenMRS would follow:
+${links}"
+  copy_form_files "$TMP/clinical_forms" "$LOCAL_FORMS" 0
+  ok "clinical_forms from ${HOST}:${R_OMRS}: ${COPY_ADDED} added, ${COPY_CHANGED} updated, ${COPY_SAME} unchanged -> ${LOCAL_FORMS}"
+  python3 "${HERE}/generate-form-translations.py" --forms-dir "$LOCAL_FORMS" \
+    || fail "could not generate translations in ${LOCAL_FORMS}"
+  log "review and commit the changed form files"
+  exit 0
+fi
+
+OUT="${OUT:-${CLINIC_DIR}/cloud-forms/$(date +%Y%m%d-%H%M%S)}"
+mkdir -p "$OUT"
+
+[ -n "$R_MY" ]   || R_MY="$(printf '%s\n' "$names" | grep -iE 'mysql|openmrs.*db' | head -1)"
 [ -n "$R_MY" ]   || fail "no MySQL container on ${HOST}: pass --mysql"
 log "cloud ${HOST}: openmrs ${R_OMRS}, mysql ${R_MY}"
 
@@ -110,14 +159,8 @@ if [ "$APPLY" = 0 ]; then
   log "fetched into ${OUT}; nothing was changed on the cloud or this clinic (--apply copies the files)"
   exit 0
 fi
-added=0; changed=0
-while IFS= read -r f; do
-  if [ ! -e "$LOCAL_FORMS/$f" ]; then added=$((added + 1))
-  elif cmp -s "$OUT/clinical_forms/$f" "$LOCAL_FORMS/$f"; then continue
-  else changed=$((changed + 1)); fi
-  mkdir -p "$(dirname "$LOCAL_FORMS/$f")" && cp "$OUT/clinical_forms/$f" "$LOCAL_FORMS/$f" && chmod 644 "$LOCAL_FORMS/$f" || fail "could not write ${LOCAL_FORMS}/${f}"
-done < <(cd "$OUT/clinical_forms" && find . -type f | sed 's|^\./||' | sort)
-ok "files applied to ${LOCAL_FORMS}: ${added} added, ${changed} updated"
+copy_form_files "$OUT/clinical_forms" "$LOCAL_FORMS" 1
+ok "files applied to ${LOCAL_FORMS}: ${COPY_ADDED} added, ${COPY_CHANGED} updated"
 python3 "${HERE}/generate-form-translations.py" --forms-dir "$LOCAL_FORMS" || fail "could not generate the missing translations in ${LOCAL_FORMS}/translations"
 
 local_mysql(){ ct exec -i "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N -B --default-character-set=utf8mb4 openmrs'; }
