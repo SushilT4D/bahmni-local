@@ -71,7 +71,6 @@ CLINIC="$(printf '%s' "$CLINIC" | tr 'A-Z' 'a-z')"
 if [ -z "$CLINIC" ]; then
   CLINIC="$ENV_CLINIC"
   [ -n "$CLINIC" ] || { usage; fail "no BHS_LOCATION in ${CLINIC_DIR}/.env: --clinic <slug> is required"; }
-  log "clinic ${CLINIC} (BHS_LOCATION in ${CLINIC_DIR}/.env)"
 elif [ -n "$ENV_CLINIC" ] && [ "$ENV_CLINIC" != "$CLINIC" ]; then
   fail "${CLINIC_DIR}/.env belongs to clinic '${ENV_CLINIC}' (BHS_LOCATION), not '${CLINIC}': move it aside to install ${CLINIC} afresh"
 fi
@@ -97,7 +96,6 @@ load_inputs(){ # SLUG
   for k in $CLOUD_KEYS; do eval "[ -n \"\${$k:-}\" ]" || fail "$k is not in ${E}: the hub endpoint (REMOTE_KAFKA_BOOTSTRAP_SERVERS, REMOTE_KAFKA_USERNAME, REMOTE_KAFKA_SECURITY_PROTOCOL) comes from there"; done
   for k in $SECRET_KEYS; do ask_secret "$k" "--secrets"; done
   export CLINIC_SLUG BHS_SITE_NUMBER MRN_PREFIX; input_defaults_apply
-  info "clinic values: ${E} first, then ${CLINICS_JSON}${SECRETS_FILE:+ and ${SECRETS_FILE}}"
 }
 
 load_inputs "$CLINIC"
@@ -124,19 +122,16 @@ exec > >(tee -a "${INSTALL_LOG}") 2>&1
 if [ "${_INSTALL_LOG_STARTED:-0}" != 1 ]; then
   gitsha="$(cd "${REPO_DIR}" && git rev-parse --short HEAD 2>/dev/null || true)"
   gitsha="${gitsha:-unknown}"
-  hdr="$(date -u +%Y-%m-%dT%H:%M:%SZ) clinic-install slug=${CLINIC_SLUG} sha=${gitsha}"
+  hdr="clinic install ${CLINIC_SLUG}"
   [ -n "$FROM" ] && hdr="${hdr} --from ${FROM}"
   [ -n "$ONLY" ] && hdr="${hdr} --only ${ONLY}"
-  log ""
-  log "===== ${hdr} ====="
+  [ "${DRY}" != 1 ] || hdr="${hdr} (dry run)"
+  banner "${hdr}"
+  info "$(date -u +%Y-%m-%dT%H:%M:%SZ)  code ${gitsha}  site ${BHS_SITE_NUMBER}  log ${INSTALL_LOG}"
   export _INSTALL_LOG_STARTED=1
 fi
 
-log "install log: ${INSTALL_LOG}"
-
-log "clinic installer  slug=${CLINIC_SLUG} residue=${BHS_SITE_NUMBER} dry=${DRY}"
-log "  clinic dir: ${CLINIC_DIR}"
-log "  seed:       ${SEED_DIR:-none (databases already on this Mac are kept)}"
+[ -z "$SEED_DIR" ] || info "seed ${SEED_DIR}"
 image_choices_report
 
 . "${INSTALL_DIR}/state.sh"
@@ -154,5 +149,5 @@ fi
 
 log ""
 if [ "${DRY}" = 1 ]; then log "dry run: nothing was installed or changed. Each 'would:' line above is a step a real install takes; it was not taken."
-else log "done: this clinic runs on the hub's data. The operator now joins it to the hub."; fi
+else log "done"; fi
 log "install log: ${INSTALL_LOG}"

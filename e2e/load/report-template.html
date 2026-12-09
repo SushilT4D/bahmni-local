@@ -1,0 +1,393 @@
+<title>Clinic Stack Memory Profile</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: one reading column of findings; charts run full column width, small multiples in a responsive grid. */
+:root {
+  --bg: #f6f7f8;
+  --surface: #fcfcfb;
+  --ink: #14171a;
+  --ink-2: #4b5157;
+  --muted: #868c92;
+  --grid: #e2e4e6;
+  --axis: #c4c8cc;
+  --rule: rgba(20, 23, 26, 0.10);
+  --band: rgba(42, 120, 214, 0.06);
+  --band-sleep: rgba(134, 140, 146, 0.16);
+  --s1: #2a78d6;
+  --s2: #eb6834;
+  --s3: #1baf7a;
+  --ref: #868c92;
+  --good: #0ca30c; --good-ink: #006300;
+  --warn: #fab219; --warn-ink: #8a5a00;
+  --crit: #d03b3b; --crit-ink: #b02a2a;
+  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111315; --surface: #1a1c1e; --ink: #f2f3f4; --ink-2: #c1c6cb; --muted: #8b9197;
+    --grid: #2b2e31; --axis: #3a3e42; --rule: rgba(255, 255, 255, 0.10);
+    --band: rgba(57, 135, 229, 0.10); --band-sleep: rgba(139, 145, 151, 0.18);
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --ref: #8b9197;
+    --good-ink: #0ca30c; --warn-ink: #fab219; --crit-ink: #e66767;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111315; --surface: #1a1c1e; --ink: #f2f3f4; --ink-2: #c1c6cb; --muted: #8b9197;
+  --grid: #2b2e31; --axis: #3a3e42; --rule: rgba(255, 255, 255, 0.10);
+  --band: rgba(57, 135, 229, 0.10); --band-sleep: rgba(139, 145, 151, 0.18);
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --ref: #8b9197;
+  --good-ink: #0ca30c; --warn-ink: #fab219; --crit-ink: #e66767;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.6 var(--sans); margin: 0; }
+.page { max-width: 980px; margin: 0 auto; padding-inline: 20px; padding-block: 40px 72px; display: grid; gap: 44px; }
+header { display: grid; gap: 14px; }
+.eyebrow { font: 500 12px/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+h1 { font-size: clamp(28px, 4.4vw, 40px); line-height: 1.12; font-weight: 600; margin: 0; letter-spacing: -0.015em; text-wrap: balance; }
+h2 { font-size: 21px; line-height: 1.25; font-weight: 600; margin: 0; text-wrap: balance; }
+h3 { font-size: 15px; font-weight: 600; margin: 0; }
+p { margin: 0; max-width: 68ch; }
+.lede { font-size: 17px; color: var(--ink-2); max-width: 70ch; }
+.meta { font: 13px/1.5 var(--mono); color: var(--muted); }
+section { display: grid; gap: 16px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.tile { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 16px 18px; display: grid; gap: 4px; align-content: start; }
+.tile .label { font-size: 13px; color: var(--ink-2); }
+.tile .value { font-size: 28px; font-weight: 600; line-height: 1.15; }
+.tile .note { font-size: 12.5px; color: var(--muted); }
+.verdicts { display: grid; gap: 10px; }
+.verdict { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: start; background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 14px 16px; }
+.verdict p { max-width: none; }
+.pill { font: 500 12px/1 var(--mono); padding: 5px 8px 5px 7px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; display: inline-flex; gap: 6px; align-items: center; }
+.pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.pill.good { color: var(--good-ink); } .pill.warn { color: var(--warn-ink); } .pill.crit { color: var(--crit-ink); }
+.chart { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 16px 16px 10px; display: grid; gap: 8px; position: relative; min-width: 0; }
+.chart-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; align-items: baseline; }
+.chart-head .sub { font-size: 13px; color: var(--ink-2); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; color: var(--ink-2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 16px; height: 2px; border-radius: 1px; display: inline-block; }
+.legend i.box { height: 10px; width: 12px; border-radius: 2px; }
+.legend i.dash { background: repeating-linear-gradient(90deg, var(--ref) 0 4px, transparent 4px 7px) !important; }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+svg text { font: 11px var(--mono); fill: var(--muted); }
+svg .end-label { font: 500 11.5px var(--sans); fill: var(--ink-2); }
+svg .band-label { font: 10.5px var(--mono); fill: var(--muted); letter-spacing: 0.04em; }
+.multiples { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.multiples .chart { padding: 12px 12px 6px; }
+.tip[hidden] { display: none; }
+.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; box-shadow: 0 6px 20px rgba(0,0,0,0.12); padding: 8px 10px; font-size: 12.5px; display: grid; gap: 3px; min-width: 140px; z-index: 5; }
+.tip .t { font: 11px var(--mono); color: var(--muted); }
+.tip .row { display: grid; grid-template-columns: 14px auto 1fr; gap: 6px; align-items: center; }
+.tip .row i { width: 12px; height: 2px; }
+.tip .row b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.tip .row span { color: var(--ink-2); }
+details { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; }
+details summary { cursor: pointer; padding: 10px 14px; font-size: 13.5px; color: var(--ink-2); }
+details summary:focus-visible, .chart svg:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+.table-wrap { overflow-x: auto; padding: 0 14px 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 7px 10px 7px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
+th { font-weight: 500; color: var(--ink-2); font-size: 12px; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--mono); font-size: 12.5px; }
+.plain-table { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; overflow-x: auto; padding: 4px 14px 10px; }
+ol, ul { margin: 0; padding-left: 20px; display: grid; gap: 8px; max-width: 72ch; }
+code { font: 12.5px var(--mono); background: var(--grid); padding: 1px 5px; border-radius: 4px; }
+.footnote { font-size: 13px; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="page" id="page">
+  <header>
+    <div class="eyebrow">Bahmni clinic stack · podman on macOS · load test</div>
+    <h1 id="headline">Headline</h1>
+    <p class="lede" id="lede"></p>
+    <p class="meta" id="meta"></p>
+  </header>
+
+  <section aria-labelledby="sum-h">
+    <h2 id="sum-h" hidden>Summary</h2>
+    <div class="tiles" id="tiles"></div>
+    <div class="verdicts" id="verdicts"></div>
+  </section>
+
+  <section aria-labelledby="vm-h">
+    <h2 id="vm-h">Podman machine memory</h2>
+    <p id="vm-text"></p>
+    <div class="chart" id="vm-chart"></div>
+  </section>
+
+  <section aria-labelledby="svc-h">
+    <h2 id="svc-h">Memory by service</h2>
+    <p id="svc-text"></p>
+    <div class="multiples" id="svc-multiples"></div>
+    <details><summary>Service memory table</summary><div class="table-wrap" id="svc-table"></div></details>
+  </section>
+
+  <section aria-labelledby="gc-h">
+    <h2 id="gc-h">OpenMRS heap</h2>
+    <p id="gc-text"></p>
+    <div class="chart" id="gc-chart"></div>
+  </section>
+
+  <section aria-labelledby="lat-h">
+    <h2 id="lat-h">Response times during the run</h2>
+    <p id="lat-text"></p>
+    <div class="chart" id="lat-chart"></div>
+    <details><summary>Step timings and failures</summary><div class="table-wrap" id="steps-table"></div></details>
+  </section>
+
+  <section aria-labelledby="cap-h">
+    <h2 id="cap-h">Will the current allocation hold?</h2>
+    <p id="cap-text"></p>
+    <div class="chart" id="cap-chart"></div>
+    <details><summary>Projection by service</summary><div class="table-wrap" id="cap-table"></div></details>
+  </section>
+
+  <section aria-labelledby="find-h">
+    <h2 id="find-h">Other findings</h2>
+    <ul id="findings"></ul>
+  </section>
+
+  <section aria-labelledby="rec-h">
+    <h2 id="rec-h">Recommendations</h2>
+    <ol id="recs"></ol>
+  </section>
+
+  <section aria-labelledby="method-h">
+    <h2 id="method-h">How this was measured</h2>
+    <ul id="method"></ul>
+  </section>
+</div>
+
+<script>
+const DATA = /*REPORT_DATA*/null;
+const TEXT = /*REPORT_TEXT*/null;
+
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const el = (tag, attrs = {}, parent) => {
+  const svgTags = ['svg','g','line','path','rect','text','circle','polyline'];
+  const e = svgTags.includes(tag) ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'text') e.textContent = v; else if (k === 'class') e.setAttribute('class', v); else e.setAttribute(k, v);
+  }
+  if (parent) parent.appendChild(e);
+  return e;
+};
+const fmtMiB = v => v >= 1024 ? (v / 1024).toFixed(1).replace(/\.0$/, '') + ' GB' : Math.round(v).toLocaleString() + ' MB';
+const fmtMs = v => v >= 1000 ? (v / 1000).toFixed(1) + ' s' : Math.round(v) + ' ms';
+const niceStep = (max, ticks) => { const raw = max / ticks, p = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 2.5, 5, 10].map(m => m * p).find(s => s >= raw); };
+// MiB axes step in round megabytes below 1 GB and whole or half gigabytes above.
+const niceMiB = (max, ticks) => { const raw = max / ticks; return [25, 50, 100, 200, 250, 512, 1024, 2048, 3072, 4096, 8192].find(s => s >= raw) || 8192; };
+
+/** Time-series line chart. series: [{name, color, points:[[min, v]], dashed?}]; one y-axis. */
+function lineChart(host, o) {
+  host.textContent = '';
+  const head = el('div', { class: 'chart-head' }, host);
+  if (o.title) el('h3', { text: o.title }, head);
+  if (o.sub) el('span', { class: 'sub', text: o.sub }, head);
+  const visible = o.series.filter(s => !s.hideLegend);
+  if (visible.length > 1 || o.refs?.length) {
+    const lg = el('div', { class: 'legend' }, host);
+    for (const s of visible) { const sp = el('span', {}, lg); const i = el('i', {}, sp); i.style.background = css(s.color); if (s.dashed) i.classList.add('dash'); sp.appendChild(document.createTextNode(s.name)); }
+    for (const r of o.refs || []) { const sp = el('span', {}, lg); el('i', { class: 'dash' }, sp); sp.appendChild(document.createTextNode(r.legend || r.label)); }
+  }
+  const W = Math.max(280, host.clientWidth - 32), H = o.height || 260;
+  const m = { l: o.compact ? 44 : 56, r: o.endLabels ? 112 : 14, t: o.bands ? 22 : 10, b: 26 };
+  const xMax = o.xMax, yMaxRaw = Math.max(o.yMin ?? 0, ...o.series.flatMap(s => s.points.map(p => p[1])), ...(o.refs || []).map(r => r.y));
+  const step = (o.yFmt ? niceStep : niceMiB)(yMaxRaw * 1.08, o.compact ? 3 : 5), yMax = Math.ceil(yMaxRaw * 1.08 / step) * step;
+  const x = v => m.l + (v / xMax) * (W - m.l - m.r), y = v => H - m.b - (v / yMax) * (H - m.t - m.b);
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': o.aria || o.title || '', tabindex: '0' }, host);
+  for (const b of o.bands || []) {
+    el('rect', { x: x(b.from), y: m.t, width: Math.max(0, x(b.to) - x(b.from)), height: H - m.t - m.b, fill: css(b.sleep ? '--band-sleep' : '--band') }, svg);
+    if (!o.compact) el('text', { x: b.sleep ? (x(b.from) + x(b.to)) / 2 : x(b.from) + 6, y: b.sleep ? m.t + 16 : m.t - 7, 'text-anchor': b.sleep ? 'middle' : 'start', class: 'band-label', text: b.label }, svg);
+  }
+  for (let v = 0; v <= yMax + 1e-9; v += step) {
+    el('line', { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: css(v === 0 ? '--axis' : '--grid'), 'stroke-width': 1 }, svg);
+    el('text', { x: m.l - 8, y: y(v) + 4, 'text-anchor': 'end', text: o.yFmt ? o.yFmt(v) : fmtMiB(v) }, svg);
+  }
+  const xStep = xMax > 60 ? 15 : 10;
+  for (let v = 0; v <= xMax; v += xStep) el('text', { x: x(v), y: H - 8, 'text-anchor': 'middle', text: v + (v === 0 ? ' min' : '') }, svg);
+  for (const r of o.refs || []) {
+    el('line', { x1: m.l, x2: W - m.r, y1: y(r.y), y2: y(r.y), stroke: css('--ref'), 'stroke-width': 1, 'stroke-dasharray': '4 3' }, svg);
+    el('text', { x: W - m.r - 4, y: y(r.y) - 5, 'text-anchor': 'end', text: r.label }, svg);
+  }
+  for (const s of o.series) {
+    if (!s.points.length) continue;
+    el('path', { d: s.points.map((p, i) => (i ? 'L' : 'M') + x(p[0]).toFixed(1) + ' ' + y(p[1]).toFixed(1)).join(' '), fill: 'none', stroke: css(s.color), 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', ...(s.dashed ? { 'stroke-dasharray': '5 4' } : {}) }, svg);
+    if (o.endLabels) {
+      const last = s.points[s.points.length - 1];
+      el('circle', { cx: x(last[0]), cy: y(last[1]), r: 4, fill: css(s.color), stroke: css('--surface'), 'stroke-width': 2 }, svg);
+      el('text', { x: x(last[0]) + 9, y: y(last[1]) + (s.labelDy || 0) + 4, class: 'end-label', text: s.endLabel || s.name }, svg);
+    }
+  }
+  for (const mk of o.markers || []) {
+    el('line', { x1: x(mk.x), x2: x(mk.x), y1: m.t, y2: H - m.b, stroke: css('--ink-2'), 'stroke-width': 1 }, svg);
+    el('text', { x: x(mk.x) + 5, y: m.t + 12, class: 'end-label', text: mk.label }, svg);
+  }
+  // Hover: crosshair snaps to the nearest sample; one readout lists every series.
+  const cross = el('line', { y1: m.t, y2: H - m.b, stroke: css('--axis'), 'stroke-width': 1, visibility: 'hidden' }, svg);
+  const hit = el('rect', { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: 'transparent' }, svg);
+  const tip = el('div', { class: 'tip', hidden: '' }, host);
+  const show = (mx) => {
+    const t = Math.max(0, Math.min(xMax, (mx - m.l) / (W - m.l - m.r) * xMax));
+    const ref = o.series[0].points.reduce((a, p) => Math.abs(p[0] - t) < Math.abs(a[0] - t) ? p : a);
+    cross.setAttribute('x1', x(ref[0])); cross.setAttribute('x2', x(ref[0])); cross.setAttribute('visibility', 'visible');
+    tip.textContent = '';
+    el('div', { class: 't', text: `${ref[0].toFixed(1)} min${o.phaseAt ? ' · ' + o.phaseAt(ref[0]) : ''}` }, tip);
+    for (const s of o.series) {
+      if (!s.points.length) continue;
+      const p = s.points.reduce((a, q) => Math.abs(q[0] - ref[0]) < Math.abs(a[0] - ref[0]) ? q : a);
+      const row = el('div', { class: 'row' }, tip); const i = el('i', {}, row); i.style.background = css(s.color);
+      el('b', { text: o.yFmt ? o.yFmt(p[1]) : fmtMiB(p[1]) }, row); el('span', { text: s.name }, row);
+    }
+    tip.hidden = false;
+    const box = svg.getBoundingClientRect(), hb = host.getBoundingClientRect();
+    const px = box.left - hb.left + x(ref[0]) * box.width / W;
+    tip.style.left = Math.min(px + 12, host.clientWidth - tip.offsetWidth - 8) + 'px';
+    tip.style.top = (box.top - hb.top + 8) + 'px';
+  };
+  hit.addEventListener('pointermove', e => { const b = svg.getBoundingClientRect(); show((e.clientX - b.left) * W / b.width); });
+  hit.addEventListener('pointerleave', () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); });
+  svg.addEventListener('focus', () => show(W - m.r));
+  svg.addEventListener('blur', () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); });
+}
+
+/** Horizontal stacked bars: measured + expected growth per service, limit ticks, capacity lines. */
+function capacityChart(host, rows, o) {
+  host.textContent = '';
+  const head = el('div', { class: 'chart-head' }, host);
+  el('h3', { text: o.title }, head); el('span', { class: 'sub', text: o.sub }, head);
+  const lg = el('div', { class: 'legend' }, host);
+  for (const [name, c, cls] of [['Measured under load', '--s1', 'box'], ['Expected growth', '--s2', 'box']]) { const sp = el('span', {}, lg); const i = el('i', { class: cls }, sp); i.style.background = css(c); sp.appendChild(document.createTextNode(name)); }
+  const W = Math.max(300, host.clientWidth - 32), rowH = 26, m = { l: 150, r: 80, t: 8, b: 26 };
+  const H = m.t + rows.length * rowH + m.b;
+  const max = Math.max(...rows.map(r => r.expected));
+  const step = niceMiB(max * 1.05, 4), xMax = Math.ceil(max * 1.05 / step) * step;
+  const x = v => m.l + v / xMax * (W - m.l - m.r);
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': o.title }, host);
+  for (let v = 0; v <= xMax + 1e-9; v += step) {
+    el('line', { x1: x(v), x2: x(v), y1: m.t, y2: H - m.b, stroke: css(v === 0 ? '--axis' : '--grid') }, svg);
+    el('text', { x: x(v), y: H - 8, 'text-anchor': 'middle', text: fmtMiB(v) }, svg);
+  }
+  const tip = el('div', { class: 'tip', hidden: '' }, host);
+  rows.forEach((r, i) => {
+    const cy = m.t + i * rowH + rowH / 2, bh = 14, y0 = cy - bh / 2;
+    el('text', { x: m.l - 10, y: cy + 4, 'text-anchor': 'end', class: 'end-label', text: r.name }, svg);
+    const meas = r.measured ?? 0, grow = Math.max(0, r.expected - meas);
+    const g = el('g', { tabindex: '0' }, svg);
+    if (meas > 0) el('rect', { x: x(0), y: y0, width: Math.max(1, x(meas) - x(0) - (grow ? 1 : 0)), height: bh, rx: 2, fill: css('--s1') }, g);
+    if (grow > 0) el('rect', { x: x(meas) + (meas ? 1 : 0), y: y0, width: Math.max(1, x(meas + grow) - x(meas) - (meas ? 1 : 0)), height: bh, rx: 2, fill: css('--s2') }, g);
+    el('text', { x: x(r.expected) + 6, y: cy + 4, text: fmtMiB(r.expected) }, svg);
+    el('rect', { x: 0, y: cy - rowH / 2, width: W, height: rowH, fill: 'transparent' }, g);
+    const showTip = () => {
+      tip.textContent = '';
+      el('div', { class: 't', text: r.name }, tip);
+      for (const [label, v, c] of [['measured', r.measured, '--s1'], ['expected', r.expected, '--s2'], ['limit', r.limit, '--ref']]) {
+        if (v == null) continue; const row = el('div', { class: 'row' }, tip); const ii = el('i', {}, row); ii.style.background = css(c); el('b', { text: fmtMiB(v) }, row); el('span', { text: label }, row);
+      }
+      tip.hidden = false; const b = svg.getBoundingClientRect(), hb = host.getBoundingClientRect();
+      tip.style.left = Math.min(b.left - hb.left + x(r.expected) * b.width / W + 12, host.clientWidth - tip.offsetWidth - 8) + 'px';
+      tip.style.top = (b.top - hb.top + cy * b.height / H - 10) + 'px';
+    };
+    g.addEventListener('pointerenter', showTip); g.addEventListener('focus', showTip);
+    g.addEventListener('pointerleave', () => tip.hidden = true); g.addEventListener('blur', () => tip.hidden = true);
+  });
+}
+
+function table(host, cols, rows) {
+  host.textContent = '';
+  const t = el('table', {}, host), hr = el('tr', {}, el('thead', {}, t));
+  for (const c of cols) el('th', { text: c.label, class: c.num ? 'num' : '' }, hr);
+  const tb = el('tbody', {}, t);
+  for (const r of rows) { const tr = el('tr', {}, tb); for (const c of cols) el('td', { text: c.fmt ? c.fmt(r[c.key], r) : (r[c.key] ?? '—'), class: c.num ? 'num' : '' }, tr); }
+}
+
+function render() {
+  const D = DATA, T = TEXT, P = D.phases, end = P.end;
+  const bands = [{ from: 0, to: P.load, label: 'IDLE' }, { from: P.load, to: P.cooldown, label: 'LOAD · 3 USERS' }, { from: P.cooldown, to: end, label: 'COOL-DOWN' }]
+    .concat(D.asleep.map(([a, b]) => ({ from: a, to: b, label: 'MAC ASLEEP', sleep: true })));
+  const phaseAt = t => t < P.load ? 'idle' : t < P.cooldown ? 'load' : 'cool-down';
+
+  document.getElementById('headline').textContent = T.headline;
+  document.getElementById('lede').textContent = T.lede;
+  document.getElementById('meta').textContent = T.meta;
+  const tiles = document.getElementById('tiles'); tiles.textContent = '';
+  for (const t of T.tiles) { const d = el('div', { class: 'tile' }, tiles); el('div', { class: 'label', text: t.label }, d); el('div', { class: 'value', text: t.value }, d); el('div', { class: 'note', text: t.note }, d); }
+  const vd = document.getElementById('verdicts'); vd.textContent = '';
+  for (const v of T.verdicts) { const d = el('div', { class: 'verdict' }, vd); el('span', { class: 'pill ' + v.state, text: v.tag }, d); el('p', { text: v.text }, d); }
+  for (const id of ['vm-text', 'svc-text', 'gc-text', 'lat-text', 'cap-text']) document.getElementById(id).textContent = T[id];
+  for (const [id, items] of [['findings', T.findings], ['recs', T.recs], ['method', T.method]]) { const l = document.getElementById(id); l.textContent = ''; for (const i of items) el('li', { text: i }, l); }
+
+  lineChart(document.getElementById('vm-chart'), {
+    title: 'Podman machine: used, cache and available memory', sub: `Machine total ${fmtMiB(D.vm.total_mib)}`,
+    xMax: Math.ceil(end), bands, phaseAt,
+    refs: [{ y: D.vm.total_mib, label: 'machine total', legend: 'Machine total' }],
+    series: [
+      { name: 'Used by processes', color: '--s1', points: D.vm.used },
+      { name: 'Available', color: '--s3', points: D.vm.available },
+      { name: 'File cache', color: '--s2', points: D.vm.cache },
+    ], aria: 'Line chart of podman machine memory over the run',
+  });
+
+  const mult = document.getElementById('svc-multiples'); mult.textContent = '';
+  const big = D.services.filter(s => s.peak_mib >= 100);
+  for (const s of big) {
+    const host = el('div', { class: 'chart' }, mult);
+    lineChart(host, {
+      title: s.name, sub: `${fmtMiB(s.idle_mib)} idle → ${fmtMiB(s.end_mib)} after cool-down`,
+      xMax: Math.ceil(end), bands, phaseAt, compact: true, height: 150, yMin: s.limit_mib || 0,
+      refs: s.limit_mib ? [{ y: s.limit_mib, label: 'limit ' + fmtMiB(s.limit_mib), legend: 'Container limit' }] : [],
+      series: [{ name: s.name, color: '--s1', points: s.series, hideLegend: true }],
+    });
+  }
+  table(document.getElementById('svc-table'), [
+    { key: 'name', label: 'Service' }, { key: 'idle_mib', label: 'Idle', num: true, fmt: fmtMiB }, { key: 'load_end_mib', label: 'End of load', num: true, fmt: fmtMiB },
+    { key: 'peak_mib', label: 'Peak', num: true, fmt: fmtMiB }, { key: 'end_mib', label: 'After cool-down', num: true, fmt: fmtMiB },
+    { key: 'slope_mib_per_h', label: 'Trend in steady load', num: true, fmt: v => (v > 0 ? '+' : '') + v.toFixed(0) + ' MB/h' },
+    { key: 'limit_mib', label: 'Limit', num: true, fmt: v => v ? fmtMiB(v) : 'none' },
+  ], D.services);
+
+  const G = D.openmrs_gc;
+  lineChart(document.getElementById('gc-chart'), {
+    title: 'OpenMRS old-generation heap', sub: `Heap maximum ${fmtMiB(G.heap_max_mib)}`,
+    xMax: Math.ceil(end), bands, phaseAt, endLabels: true,
+    markers: G.events.map(e => ({ x: e.minute, label: 'full GC' })),
+    series: [
+      { name: 'Committed old generation', color: '--s2', points: G.old_capacity, labelDy: -6 },
+      { name: 'Old generation in use', color: '--s1', points: G.old, labelDy: 8 },
+    ], aria: 'Line chart of OpenMRS old generation heap in use and committed',
+  });
+
+  const pick = ['register', 'search-name', 'case-sheet'];
+  const names = { 'register': 'Register a patient', 'search-name': 'Search by name', 'case-sheet': 'Fill and save case sheet' };
+  lineChart(document.getElementById('lat-chart'), {
+    title: 'Median time per step, 5-minute windows', sub: 'Browser-measured, end to end',
+    xMax: Math.ceil(end), bands, phaseAt, endLabels: true, yFmt: fmtMs,
+    series: pick.map((k, i) => ({ name: names[k], color: ['--s1', '--s2', '--s3'][i], points: D.latency[k] || [], endLabel: { 'register': 'Register', 'search-name': 'Name search', 'case-sheet': 'Case sheet' }[k] })),
+    aria: 'Line chart of median step durations over the run',
+  });
+  table(document.getElementById('steps-table'), [
+    { key: 'step', label: 'Step' }, { key: 'ok', label: 'Completed', num: true }, { key: 'failed', label: 'Failed', num: true },
+    { key: 'p50', label: 'Median', num: true, fmt: fmtMs }, { key: 'p95', label: '95th percentile', num: true, fmt: fmtMs },
+  ], D.steps);
+
+  const rows = D.projection.filter(p => p.expected_mib >= 100).map(p => ({ name: p.name, measured: p.measured_mib, expected: p.expected_mib, limit: p.limit_mib }));
+  capacityChart(document.getElementById('cap-chart'), rows, { title: 'Expected steady-state memory per service', sub: 'Services under 100 MB omitted from the chart' });
+  table(document.getElementById('cap-table'), [
+    { key: 'name', label: 'Service' }, { key: 'measured_mib', label: 'Measured', num: true, fmt: v => v == null ? 'not run' : fmtMiB(v) },
+    { key: 'expected_mib', label: 'Expected', num: true, fmt: fmtMiB }, { key: 'limit_mib', label: 'Limit', num: true, fmt: v => v ? fmtMiB(v) : 'none' },
+    { key: 'basis', label: 'Basis' },
+  ], D.projection);
+}
+
+render();
+let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(render, 150); });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
+new MutationObserver(render).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+</script>

@@ -110,11 +110,10 @@ for t in "${SIGNAL#*.}" $(printf '%s' "$plan" | awk '{print $1}'); do
   case ",${inc}," in *",${DB}.${t},"*) ;; *) die "${CONNECTOR} does not capture ${DB}.${t}; regenerate and register it first (scripts/generate-connectors.sh, then scripts/register-connectors.sh mysql-source-connector). Nothing was signalled." ;; esac
 done
 
-CT="${CONTAINER_TOOL:-}"
-if [ -z "$CT" ]; then for c in docker podman; do command -v "$c" >/dev/null 2>&1 && "$c" ps >/dev/null 2>&1 && { CT="$c"; break; }; done; fi
-[ -n "$CT" ] || die "no working container engine (tried docker, podman)"
-MY="${MYSQL_CONTAINER:-${COMPOSE_PROJECT_NAME:-bahmni}-bahmni-mysql-1}"
-mysql_root(){ "$CT" exec -i "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N'; }
+# shellcheck source=db.sh
+. "$(dirname "${BASH_SOURCE[0]}")/db.sh"
+MY="this Mac's MySQL"
+mysql_root(){ my_root -N; }
 
 echo "catch-up: residue ${BHS_SITE_NUMBER}, run ${RUN}"
 # Count clinic-owned rows and submit one snapshot signal per table.

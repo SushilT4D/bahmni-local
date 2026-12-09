@@ -85,12 +85,9 @@ cfg_file="$(mktemp)"
 curl -s "${CONNECT_URL}/connectors/${CONNECTOR_NAME}/config" > "${cfg_file}" 2>/dev/null
 offset="${MYSQL_OFFSET:-}"
 if [ -z "${offset}" ]; then
-  project=bahmni
-  for ct in docker podman; do
-    command -v "$ct" >/dev/null 2>&1 || continue
-    offset="$("$ct" exec "${MYSQL_CONTAINER:-${project:-bahmni}-bahmni-mysql-1}" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N -e "select @@global.auto_increment_offset"' 2>/dev/null | tail -1)"
-    [ -n "${offset}" ] && break
-  done
+  # shellcheck source=db.sh
+  . "${CLINIC_ROOT}/scripts/db.sh"
+  offset="$(my_root -N -e "select @@global.auto_increment_offset" 2>/dev/null | tail -1)"
 fi
 verdict="$(origin_filter_verdict "${cfg_file}" "${REPO_ROOT}/sync/tables/openmrs.conf" "${SEED_MANIFEST:-${CLINIC_ROOT}/.install-state}" "${offset}")"; vrc=$?
 rm -f "${cfg_file}"

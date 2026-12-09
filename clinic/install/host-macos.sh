@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Prepares the Mac: Homebrew, podman and its machine, podman-compose, the boot-time LaunchDaemon, dnsmasq, ports 80/443.
+# Prepares the Mac: Homebrew, podman and its machine, podman-compose, the boot-time LaunchDaemons (podman, MySQL, Postgres), dnsmasq, ports 80/443.
+. "${INSTALL_DIR}/hostdb.sh"
 
 # Boot-time LaunchDaemon running podman/start-at-login.sh, which stays up and stops the stack on SIGTERM.
 # AbandonProcessGroup false + ExitTimeOut 300: launchd waits for that shutdown.
@@ -101,6 +102,7 @@ root_steps_pending(){ # : the host steps that need sudo, comma-separated; nothin
   [ "$(autorestart_state)" != off ] || out="${out:+${out}, }pmset autorestart"
   d="$(daemon_pending)"; [ -z "$d" ] || out="${out:+${out}, }${d}"
   if [ -z "$d" ] && ! daemon_loaded; then out="${out:+${out}, }LaunchDaemon ${DAEMON_LABEL} load"; fi
+  d="$(hostdb_pending)"; [ -z "$d" ] || out="${out:+${out}, }${d}"
   . "${INSTALL_DIR}/dns.sh"
   d="$(dns_root_pending "${LAN_NAME}")"; [ -z "$d" ] || out="${out:+${out}, }${d}"
   printf '%s' "$out"
@@ -110,19 +112,19 @@ sudo_upfront(){ # : asks for the sudo password once, before any task runs, when 
   local why
   [ "${DRY}" != 1 ] || return 0
   why="$(root_steps_pending)"
-  [ -n "$why" ] || { skip "no host step needs sudo"; return 0; }
+  [ -n "$why" ] || return 0
   if ! sudo -n true 2>/dev/null; then
-    [ -t 0 ] || fail "these steps need sudo: ${why}. Run the installer from a terminal, which asks for the password once at the start"
-    info "these steps need sudo: ${why}; asking for the password now, so the rest runs unattended"
-    sudo -v || fail "sudo refused"
+    [ -t 0 ] || [ -n "${SUDO_ASKPASS:-}" ] || fail "sudo needed: run the installer from a terminal"
+    info "sudo needed"
+    sudo ${SUDO_ASKPASS:+-A} -v || fail "sudo refused"
   fi
   ( while kill -0 "$$" 2>/dev/null; do sudo -n true 2>/dev/null; sleep 50; done ) >/dev/null 2>&1 &
-  ok "sudo ready for: ${why}"
+  ok "sudo"
 }
 
 host_macos(){
   if [ "${DRY}" = 1 ]; then
-    info "would install Homebrew + podman/podman-compose/jq/gettext via brew, create/start a rootful podman machine (${MACHINE_CPUS} CPU, ${MACHINE_MIB} MiB, ${MACHINE_DISK_GB} GiB), install the LaunchDaemon ${DAEMON_PLIST} that starts it and the containers at boot and stops them at shutdown (retiring any old LaunchAgent), and set power-on after a power failure"
+    info "would install Homebrew + podman/podman-compose/jq/gettext via brew, create/start a rootful podman machine (${MACHINE_CPUS} CPU, ${MACHINE_MIB} MiB, ${MACHINE_DISK_GB} GiB), install the LaunchDaemon ${DAEMON_PLIST} that starts it and the containers at boot and stops them at shutdown (retiring any old LaunchAgent), set power-on after a power failure; install $(pin_get CLINIC_MYSQL_FORMULA) and $(pin_get CLINIC_POSTGRES_FORMULA) on the Mac with their data in ${DB_DIR} and a LaunchDaemon each, removing the old bahmni-mysql and bahmni-postgres containers (their volumes kept)"
     return 0
   fi
 
@@ -134,14 +136,26 @@ host_macos(){
 
   require_cmd brew
   for pkg in podman podman-compose jq gettext mkcert; do   # gettext: envsubst; mkcert: the trusted clinic certificate
-    if brew list --formula "$pkg" >/dev/null 2>&1; then skip "$pkg installed"; else run brew install "$pkg"; fi
+    if brew list --formula "$pkg" >/dev/null 2>&1; then skip "$pkg installed"; else brew_install "$pkg"; fi
   done
+
+  # The old containers stop in order (applications, then the sources drain, then the databases) before a resize restarts the VM.
+  if podman machine list --format '{{.Running}}' 2>/dev/null | grep -q true; then [ -n "${CT:-}" ] || setup_compose; hostdb_old_stack_remove; fi
 
   if ! podman machine list --format '{{.Name}}' 2>/dev/null | grep -q .; then
     info "creating the podman machine (${MACHINE_CPUS} CPU, ${MACHINE_MIB} MiB, ${MACHINE_DISK_GB} GiB, rootful)"
     run podman machine init --rootful --cpus "${MACHINE_CPUS}" --memory "${MACHINE_MIB}" --disk-size "${MACHINE_DISK_GB}"
   else
-    skip "podman machine exists (preflight checked its size)"
+    got="$(podman machine inspect --format '{{.Resources.CPUs}} {{.Resources.Memory}} {{.Resources.DiskSize}} {{.Rootful}}' 2>/dev/null || true)"
+    if [ "$got" = "${MACHINE_CPUS} ${MACHINE_MIB} ${MACHINE_DISK_GB} true" ]; then
+      skip "podman machine is ${MACHINE_CPUS} CPU, ${MACHINE_MIB} MiB, ${MACHINE_DISK_GB} GiB, rootful"
+    else
+      # A disk only grows: --disk-size is passed only when it is larger than the current one.
+      set -- $got; grow=''; [ "${3:-0}" -lt "${MACHINE_DISK_GB}" ] 2>/dev/null && grow="--disk-size ${MACHINE_DISK_GB}"
+      info "resizing the podman machine from '${got}' to ${MACHINE_CPUS} CPU, ${MACHINE_MIB} MiB${grow:+, ${MACHINE_DISK_GB} GiB}, rootful"
+      podman machine list --format '{{.Running}}' 2>/dev/null | grep -q true && run podman machine stop
+      run podman machine set --rootful --cpus "${MACHINE_CPUS}" --memory "${MACHINE_MIB}" $grow
+    fi
   fi
 
   if [ "${DRY}" = 1 ] || ! command -v podman >/dev/null 2>&1; then
@@ -168,6 +182,7 @@ host_macos(){
     [ "${sw:-0}" = "$((MACHINE_SWAP_GB * 1073741824))" ] && ok "podman machine has ${MACHINE_SWAP_GB} GiB of swap (/var/swapfile)" \
       || fail "podman machine swap is '${sw:-none}' bytes, want ${MACHINE_SWAP_GB} GiB: podman machine ssh swapon --show"
   fi
+  hostdb_setup
   # the clinic LAN name (dns.sh)
   . "${INSTALL_DIR}/dns.sh"
   dns_install_macos "${LAN_NAME}"

@@ -28,10 +28,10 @@ E="${CLINIC_DIR}/.env"
 [ -f "$E" ] || fail "no ${E}: this is not an installed node"
 COMPOSE_PROJECT_NAME=bahmni   # name: in docker-compose.yml
 [ -n "${CT:-}" ] || setup_compose
-MY="${COMPOSE_PROJECT_NAME}-bahmni-mysql-1"
-mysql_root(){ ct exec -i "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N'; }
+MY="this Mac's MySQL"
+mysql_root(){ my_root -N; }
 users="$(printf "select count(*) from mysql.user where User='sink' and Host='%%'\n" | mysql_root)" \
-  || fail "could not query MySQL in ${MY}: is it running? (${COMPOSE_CMD:-compose} ps bahmni-mysql)"
+  || fail "could not query ${MY}: is it running? (launchctl print system/${MYSQL_DAEMON_LABEL})"
 [ "$users" = 1 ] || fail "MySQL in ${MY} has no sink user: this node has not been seeded (seed task 050 creates the user with its grants)"
 have="$(printf "select table_name from information_schema.tables where table_schema='openmrs'\n" | mysql_root)"
 absent=""

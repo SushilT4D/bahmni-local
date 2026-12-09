@@ -37,14 +37,12 @@ fi
 info "hand-step (idgen): add an identifierSource row with prefix ${MRN_PREFIX} and a fresh UUID $(python3 -c 'import uuid; print(uuid.uuid4())') in masterdata/configuration/idgen/identifierSource.csv, then rebuild the config image"
 SITE_CODE="$(lab_site_code "${BHS_SITE_NUMBER}")" || fail "BHS_SITE_NUMBER='${BHS_SITE_NUMBER}' is not a site number from 1 to 99999: OpenELIS's lab numbers start with it"
 [ "${DRY}" = 1 ] && { info "would: set clinlims.site_information siteNumber=${SITE_CODE}, acessionFormat=SITEYEARNUM; set ir_sequence prefix ${MRN_PREFIX}-SO for sale.order"; exit 0; }
-setup_compose
-PG="${COMPOSE_PROJECT_NAME}-bahmni-postgres-1"
-ct exec -i "$PG" psql -U postgres -d openelis -v ON_ERROR_STOP=1 -q <<SQL
+pg_su -d openelis -v ON_ERROR_STOP=1 -q <<SQL
 update clinlims.site_information set value='${SITE_CODE}' where name='siteNumber';
 update clinlims.site_information set value='SITEYEARNUM' where name='acessionFormat';
 SQL
-sn="$(printf "select value from clinlims.site_information where name='siteNumber'" | ct exec -i "$PG" psql -U postgres -d openelis -At)"
-af="$(printf "select value from clinlims.site_information where name='acessionFormat'" | ct exec -i "$PG" psql -U postgres -d openelis -At)"
+sn="$(printf "select value from clinlims.site_information where name='siteNumber'" | pg_su -d openelis -At)"
+af="$(printf "select value from clinlims.site_information where name='acessionFormat'" | pg_su -d openelis -At)"
 check_eq "openelis siteNumber" "$sn" "${SITE_CODE}"; check_eq "openelis acessionFormat" "$af" "SITEYEARNUM"
-printf "update ir_sequence set prefix='%s-SO' where code='sale.order'" "${MRN_PREFIX}" | ct exec -i "$PG" psql -U postgres -d odoo -q
-check_eq "odoo sale.order prefix" "$(printf "select prefix from ir_sequence where code='sale.order'" | ct exec -i "$PG" psql -U postgres -d odoo -At)" "${MRN_PREFIX}-SO"
+printf "update ir_sequence set prefix='%s-SO' where code='sale.order'" "${MRN_PREFIX}" | pg_su -d odoo -q
+check_eq "odoo sale.order prefix" "$(printf "select prefix from ir_sequence where code='sale.order'" | pg_su -d odoo -At)" "${MRN_PREFIX}-SO"

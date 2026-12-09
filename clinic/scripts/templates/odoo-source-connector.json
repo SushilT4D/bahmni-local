@@ -25,7 +25,7 @@
     "database.port": "5432",
     "plugin.name": "pgoutput",
     "key.converter.schemas.enable": "true",
-    "database.hostname": "bahmni-postgres",
+    "database.hostname": "host.containers.internal",
     "database.password": "${ODOO_SOURCE_PASSWORD}",
     "value.converter.schemas.enable": "true",
     "transforms.agg.replacement": "${MYSQL_SERVER_NAME}.odoo.all",

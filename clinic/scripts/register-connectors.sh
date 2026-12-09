@@ -53,11 +53,8 @@ for f in "${files[@]}"; do case "${f##*/}" in mysql-local-sink-*) sinks+=("$f") 
 if (( ${#sinks[@]} )); then
   tables="$(bash "${REPO_DIR}/sync/tables/tables.sh" openmrs down | cut -d: -f1)" \
     || fail "could not read the OpenMRS [down] list (reason above); nothing was registered"
-  COMPOSE_PROJECT_NAME=bahmni   # name: in docker-compose.yml
-  [ -n "${CT:-}" ] || setup_compose
-  MY="${COMPOSE_PROJECT_NAME}-bahmni-mysql-1"
-  granted="$(printf '%s\n' "${SINK_GRANTS_READ_SQL}" | ct exec -i "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N')" \
-    || fail "could not read the sink user's grants in ${MY} (is MySQL running?); nothing was registered"
+  granted="$(printf '%s\n' "${SINK_GRANTS_READ_SQL}" | my_root -N)" \
+    || fail "could not read the sink user's grants in this Mac's MySQL (is it running? launchctl print system/${MYSQL_DAEMON_LABEL}); nothing was registered"
   # shellcheck disable=SC2086
   missing="$(printf '%s\n' "$granted" | sink_grants_missing $tables)" || fail "could not judge the sink user's grants"
   if [ -n "$missing" ]; then

@@ -11,7 +11,8 @@ Usage: clinic/scripts/fetch-cloud-forms.sh [--pull | --apply] [--key FILE] [--ou
                   generate English translations for forms that have none; do not change database rows
   --apply         copy missing or changed form files into the clinic's forms folder (never deletes),
                   write English translations for forms that have none,
-                  then upsert the cloud's form and form_resource rows (cloud values win at matching IDs)
+                  then upsert the cloud's form, form_resource and person_attribute_type rows
+                  (cloud values win at matching IDs)
   --key FILE      ssh identity for ubuntu@<REMOTE_KAFKA_BOOTSTRAP_SERVERS host>
   --out DIR       where to save the fetch (default clinic/cloud-forms/<timestamp>)
   --openmrs NAME  cloud OpenMRS container, when the name search picks the wrong one
@@ -103,14 +104,22 @@ log "cloud ${HOST}: openmrs ${R_OMRS}, mysql ${R_MY}"
 FORMS_SQL="select f.form_id, f.name, f.version, f.uuid, f.published, f.retired, f.date_created, f.date_changed,
  r.form_resource_id, r.name as resource_name, r.value_reference, r.datatype, r.uuid as resource_uuid
  from form f left join form_resource r on r.form_id = f.form_id order by f.name, f.version, r.form_resource_id"
+ATTRIBUTE_TYPES_SQL="select person_attribute_type_id, name, uuid, \`format\`, \`foreign_key\`, retired
+ from person_attribute_type order by name, person_attribute_type_id"
 
 remote_mysql(){ r "sudo -n docker exec -i $R_MY sh -c 'MYSQL_PWD=\"\$MYSQL_ROOT_PASSWORD\" exec mysql -uroot -B openmrs'"; }
 printf '%s\n' "$FORMS_SQL" | remote_mysql > "$OUT/forms.tsv" || fail "could not read the form rows from ${R_MY}"
 ok "forms.tsv: $(($(wc -l < "$OUT/forms.tsv") - 1)) rows"
+printf '%s\n' "$ATTRIBUTE_TYPES_SQL" | remote_mysql > "$OUT/person_attribute_types.tsv" \
+  || fail "could not read person_attribute_type rows from ${R_MY}"
+ok "person_attribute_types.tsv: $(($(wc -l < "$OUT/person_attribute_types.tsv") - 1)) rows"
 
 r "sudo -n docker exec $R_MY sh -c 'MYSQL_PWD=\"\$MYSQL_ROOT_PASSWORD\" exec mysqldump -uroot --no-create-info --complete-insert --skip-extended-insert --skip-triggers --single-transaction openmrs form form_resource'" > "$OUT/forms.sql" \
   || fail "could not dump form and form_resource from ${R_MY}"
 ok "forms.sql: $(grep -c '^INSERT' "$OUT/forms.sql") inserts"
+r "sudo -n docker exec $R_MY sh -c 'MYSQL_PWD=\"\$MYSQL_ROOT_PASSWORD\" exec mysqldump -uroot --no-create-info --complete-insert --skip-extended-insert --skip-triggers --single-transaction openmrs person_attribute_type'" > "$OUT/person_attribute_types.sql" \
+  || fail "could not dump person_attribute_type rows from ${R_MY}"
+ok "person_attribute_types.sql: $(awk '/^INSERT/ { n++ } END { print n+0 }' "$OUT/person_attribute_types.sql") inserts"
 
 rm -rf "$OUT/clinical_forms"
 r "sudo -n docker cp $R_OMRS:/home/bahmni/clinical_forms -" | tar -C "$OUT" -xf - \
@@ -123,12 +132,16 @@ fi
 ok "clinical_forms: $(find "$OUT/clinical_forms" -type f | wc -l | tr -d ' ') files"
 
 COMPOSE_PROJECT_NAME="$(env_get "$E" COMPOSE_PROJECT_NAME)"; COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-bahmni}"
-MY="${COMPOSE_PROJECT_NAME}-bahmni-mysql-1"
+MY="this Mac's MySQL"
 [ -n "${CT:-}" ] || setup_compose
 key(){ awk -F'\t' 'NR > 1 { print $4 "\t" $2 "\t" $3 "\t" $5 "\t" $6 }' | sort -u; }
 key < "$OUT/forms.tsv" > "$OUT/.cloud.keys"
-printf '%s\n' "$FORMS_SQL" | ct exec -i "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -B openmrs' | key > "$OUT/.local.keys" \
+printf '%s\n' "$FORMS_SQL" | my_root -B openmrs | key > "$OUT/.local.keys" \
   || fail "could not read the form rows from ${MY}"
+attribute_key(){ awk -F'\t' 'NR > 1 { print $1 "\t" $2 "\t" $3 "\t" $4 "\t" $5 "\t" $6 }' | sort -u; }
+attribute_key < "$OUT/person_attribute_types.tsv" > "$OUT/.cloud.attribute-types.keys"
+printf '%s\n' "$ATTRIBUTE_TYPES_SQL" | my_root -B openmrs | attribute_key > "$OUT/.local.attribute-types.keys" \
+  || fail "could not read person_attribute_type rows from ${MY}"
 
 {
   echo "# compared $(date '+%F %T'): cloud ${HOST} vs clinic ${MY} and ${LOCAL_FORMS}"
@@ -137,6 +150,10 @@ printf '%s\n' "$FORMS_SQL" | ct exec -i "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASS
   comm -23 "$OUT/.cloud.keys" "$OUT/.local.keys"
   echo "## form rows only on the clinic, or differing in name/version/published/retired"
   comm -13 "$OUT/.cloud.keys" "$OUT/.local.keys"
+  echo "## person_attribute_type rows only on the cloud, or differing in ID/UUID/name/format/foreign_key/retired"
+  comm -23 "$OUT/.cloud.attribute-types.keys" "$OUT/.local.attribute-types.keys"
+  echo "## person_attribute_type rows only on the clinic, or differing in ID/UUID/name/format/foreign_key/retired"
+  comm -13 "$OUT/.cloud.attribute-types.keys" "$OUT/.local.attribute-types.keys"
   echo "## files missing from the clinic folder"
   ( cd "$OUT/clinical_forms" && find . -type f | sed 's|^\./||' | sort ) | while IFS= read -r f; do
     [ -e "$LOCAL_FORMS/$f" ] || echo "$f"
@@ -150,7 +167,7 @@ printf '%s\n' "$FORMS_SQL" | ct exec -i "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASS
     [ -e "$OUT/clinical_forms/$f" ] || echo "$f"
   done
 } > "$OUT/compare.txt"
-rm -f "$OUT/.cloud.keys" "$OUT/.local.keys"
+rm -f "$OUT/.cloud.keys" "$OUT/.local.keys" "$OUT/.cloud.attribute-types.keys" "$OUT/.local.attribute-types.keys"
 
 log ""
 cat "$OUT/compare.txt"
@@ -160,27 +177,30 @@ if [ "$APPLY" = 0 ]; then
   exit 0
 fi
 
-local_mysql(){ ct exec -i "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N -B --default-character-set=utf8mb4 openmrs'; }
+local_mysql(){ my_root -N -B --default-character-set=utf8mb4 openmrs; }
 stage(){
   echo "SET NAMES utf8mb4;"
-  echo "CREATE TEMPORARY TABLE cf_form LIKE form; CREATE TEMPORARY TABLE cf_form_resource LIKE form_resource;"
+  echo "CREATE TEMPORARY TABLE cf_form LIKE form; CREATE TEMPORARY TABLE cf_form_resource LIKE form_resource; CREATE TEMPORARY TABLE cf_person_attribute_type LIKE person_attribute_type;"
   grep '^INSERT INTO `form' "$OUT/forms.sql" | sed -E 's/^INSERT INTO `(form|form_resource)` /INSERT INTO `cf_\1` /'
+  sed -n 's/^INSERT INTO `person_attribute_type` /INSERT INTO `cf_person_attribute_type` /p' "$OUT/person_attribute_types.sql"
 }
 cols(){ printf "select group_concat(concat('\`',column_name,'\`') order by ordinal_position) from information_schema.columns where table_schema='openmrs' and table_name='%s';\n" "$1" | local_mysql; }
-FC="$(cols form)"; RC="$(cols form_resource)"
-[ -n "$FC" ] && [ -n "$RC" ] || fail "could not read the form and form_resource columns from ${MY}"
+FC="$(cols form)"; RC="$(cols form_resource)"; ATC="$(cols person_attribute_type)"
+[ -n "$FC" ] && [ -n "$RC" ] && [ -n "$ATC" ] || fail "could not read the form, form_resource and person_attribute_type columns from ${MY}"
 upd(){ printf '%s' "$1" | tr ',' '\n' | sed 's/.*/&=VALUES(&)/' | paste -sd, -; }
 
-# Cloud rows replace clinic rows at matching IDs; moving a hub UUID to a new clinic ID needs reference reconciliation.
+# Cloud rows replace clinic rows at matching IDs; moving a hub UUID or attribute name to another clinic ID needs reconciliation.
 clash="$( { stage; cat <<SQL
 select 'form', c.form_id, c.uuid, l.form_id, l.uuid from cf_form c join form l on l.uuid = c.uuid and l.form_id <> c.form_id;
 select 'form_resource', c.form_resource_id, c.uuid, l.form_resource_id, l.uuid from cf_form_resource c join form_resource l on l.uuid = c.uuid and l.form_resource_id <> c.form_resource_id;
+select 'person_attribute_type uuid', c.person_attribute_type_id, c.uuid, l.person_attribute_type_id, l.uuid from cf_person_attribute_type c join person_attribute_type l on l.uuid = c.uuid and l.person_attribute_type_id <> c.person_attribute_type_id;
+select 'person_attribute_type name', c.person_attribute_type_id, c.name, l.person_attribute_type_id, l.name from cf_person_attribute_type c join person_attribute_type l on l.name = c.name and l.person_attribute_type_id <> c.person_attribute_type_id;
 SQL
-} | local_mysql)" || fail "could not stage the cloud form rows in ${MY}"
-[ -z "$clash" ] || fail "a cloud UUID exists at a different clinic ID (table, cloud id, cloud uuid, clinic id, clinic uuid); this needs reference reconciliation before applying:
+} | local_mysql)" || fail "could not stage the cloud form and person_attribute_type rows in ${MY}"
+[ -z "$clash" ] || fail "a cloud form/resource UUID or person_attribute_type UUID/name exists at a different clinic ID; this needs reference reconciliation before applying:
 ${clash}"
 
-log "the cloud is authoritative; rows at matching IDs will be replaced with cloud values"
+log "the cloud is authoritative; form and person_attribute_type rows at matching IDs will be replaced with cloud values"
 copy_form_files "$OUT/clinical_forms" "$LOCAL_FORMS" 1
 ok "files applied to ${LOCAL_FORMS}: ${COPY_ADDED} added, ${COPY_CHANGED} updated"
 python3 "${HERE}/generate-form-translations.py" --forms-dir "$LOCAL_FORMS" || fail "could not generate the missing translations in ${LOCAL_FORMS}/translations"
@@ -193,8 +213,12 @@ select row_count();
 select count(*) from cf_form_resource c where not exists (select 1 from form_resource l where l.form_resource_id = c.form_resource_id);
 INSERT INTO form_resource (${RC}) SELECT ${RC} FROM cf_form_resource ON DUPLICATE KEY UPDATE $(upd "$RC");
 select row_count();
+select count(*) from cf_person_attribute_type c where not exists (select 1 from person_attribute_type l where l.person_attribute_type_id = c.person_attribute_type_id);
+INSERT INTO person_attribute_type (${ATC}) SELECT ${ATC} FROM cf_person_attribute_type ON DUPLICATE KEY UPDATE $(upd "$ATC");
+select row_count();
 COMMIT;
 SQL
-} | local_mysql)" || fail "the form rows could not be written to ${MY}; the transaction was rolled back"
+} | local_mysql)" || fail "the form and person_attribute_type rows could not be written to ${MY}; the transaction was rolled back"
 set -- $counts
 ok "form rows: $1 added, $(( ($2 - $1) / 2 )) updated; form_resource rows: $3 added, $(( ($4 - $3) / 2 )) updated"
+ok "person_attribute_type rows: $5 added, $(( ($6 - $5) / 2 )) updated"

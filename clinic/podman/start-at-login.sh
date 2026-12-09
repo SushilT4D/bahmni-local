@@ -14,8 +14,9 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PA
 PODMAN="$(command -v podman || true)"
 [[ -x "${PODMAN}" ]] || { log "podman not found"; exit 1; }
 
-# Container tiers, matched against container names.
-DATA_RE='mysql|postgres|^kafka$'              # stopped last, started first
+# Container tiers, matched against container names. MySQL and Postgres are not containers: they run on the Mac
+# under their own LaunchDaemons (com.bahmni.mysql, com.bahmni.postgres).
+DATA_RE='^kafka$'                              # stopped last, started first
 MIDDLE_RE='kafka-connect|mirrormaker'          # depend on data tier
 APP_GRACE=30; MIDDLE_GRACE=30; DATA_GRACE=90   # seconds per tier on shutdown
 
@@ -82,8 +83,15 @@ if [[ "${ready}" != true ]]; then
 fi
 log "Podman API ready"
 
+# The applications need the Mac's databases: wait up to 5 min for both ports (they start in parallel with this daemon).
+for _ in $(seq 1 60); do
+  nc -z 127.0.0.1 3306 2>/dev/null && nc -z 127.0.0.1 5432 2>/dev/null && { log "MySQL and Postgres answer"; break; }
+  sleep 5
+done
+nc -z 127.0.0.1 3306 2>/dev/null && nc -z 127.0.0.1 5432 2>/dev/null || log "MySQL or Postgres not answering after 5 min; starting the containers anyway (they retry)"
+
 start_tier data
-sleep 10   # let databases / Kafka begin accepting connections
+sleep 10   # let Kafka begin accepting connections
 start_tier middle
 start_tier app
 log "Startup done. Running:"

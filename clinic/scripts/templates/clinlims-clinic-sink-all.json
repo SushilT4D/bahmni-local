@@ -33,6 +33,6 @@
     "transforms.rowsForThisClinic.language": "jsr223.groovy",
     "transforms.rowsForThisClinic.null.handling.mode": "drop",
     "transforms.rowsForThisClinic.condition": "${CLINLIMS_DOWN_CONDITION}",
-    "connection.url": "jdbc:postgresql://bahmni-postgres:5432/openelis"
+    "connection.url": "jdbc:postgresql://host.containers.internal:5432/openelis"
   }
 }

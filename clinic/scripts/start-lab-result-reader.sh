@@ -1,28 +1,23 @@
 #!/usr/bin/env bash
 # Start OpenMRS's OpenELIS patient-result reader.
-# Usage: clinic/scripts/start-lab-result-reader.sh [--openmrs-container NAME] [--mysql-container NAME] [--database DB]
+# Usage: clinic/scripts/start-lab-result-reader.sh [--openmrs-container NAME] [--database DB]
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLINIC_DIR="${CLINIC_DIR:-$(cd "${HERE}/.." && pwd)}"; export CLINIC_DIR
 # shellcheck disable=SC1091
 . "${HERE}/../install/lib.sh"
-OM=""; MY=""; DB=openmrs
+OM=""; DB=openmrs
 while [ $# -gt 0 ]; do
   case "$1" in
     --openmrs-container) OM="${2:?}"; shift 2 ;;
-    --mysql-container) MY="${2:?}"; shift 2 ;;
     --database) DB="${2:?}"; shift 2 ;;
     *) fail "unknown argument: $1" ;;
   esac
 done
 printf '%s' "$DB" | grep -qE '^[A-Za-z_][A-Za-z0-9_]*$' || fail "bad database name: $DB"
-if [ -z "$OM" ] || [ -z "$MY" ]; then
-  E="${CLINIC_DIR}/.env"; [ -f "$E" ] || fail "no ${E}: name the containers with --openmrs-container and --mysql-container"
-  P=bahmni
-  [ -n "$OM" ] || OM="${P}-openmrs-1"; [ -n "$MY" ] || MY="${P}-bahmni-mysql-1"
-fi
+[ -n "$OM" ] || OM="bahmni-openmrs-1"
 [ -n "${CT:-}" ] || setup_compose
-my(){ ct exec -i "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N -B "$1"' _ "$DB"; }
+my(){ my_root -N -B "$DB"; }
 FEED="http://openelis:8052/openelis/ws/feed/patient/recent"
 
 # Read the latest feed entry using the reader's credentials inside OpenMRS.

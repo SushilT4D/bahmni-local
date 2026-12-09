@@ -85,8 +85,7 @@ forms_upstream_verdict(){
 }
 
 forms_sql(){
-  [ -n "${CT:-}" ] || setup_compose
-  printf '%s' "$1" | ct exec -i "${COMPOSE_PROJECT_NAME:?}-bahmni-mysql-1" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N openmrs'
+  printf '%s' "$1" | my_root -N openmrs
 }
 
 forms_known_concepts(){
@@ -129,7 +128,7 @@ forms_retire_demo(){
   uuids="$(forms_demo_uuids)" || fail "$uuids"
   listed="$(printf '%s\n' "$uuids" | grep -c .)"
 
-  out="$(forms_sql "$(forms_retire_demo_sql $uuids)")" || fail "could not retire the stock demo forms in openmrs in ${COMPOSE_PROJECT_NAME:-?}-bahmni-mysql-1"
+  out="$(forms_sql "$(forms_retire_demo_sql $uuids)")" || fail "could not retire the stock demo forms in openmrs"
   n="$(printf '%s\n' "$out" | sed -n 1p)"
   held="$(printf '%s\n' "$out" | sed -n 2p)"
   left="$(printf '%s\n' "$out" | sed -n 3p)"
@@ -363,7 +362,7 @@ EOF
 forms_rowfile_gate(){
   local d="$1" strict="$2" rows out rc=0 w
   rows="$(mktemp "${TMPDIR:-/tmp}/forms-rows.XXXXXX")"
-  forms_rows "$rows" || { rm -f "$rows"; fail "could not read the form rows from openmrs in ${COMPOSE_PROJECT_NAME:-?}-bahmni-mysql-1"; }
+  forms_rows "$rows" || { rm -f "$rows"; fail "could not read the form rows from openmrs"; }
   out="$(forms_rowfile_report "$d" "$rows")" || rc=$?
   rm -f "$rows"
   printf '%s\n' "$out" | { grep -v -e '^summary ' -e '^warn ' || true; } | sed 's/^/    /'

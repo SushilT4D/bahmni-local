@@ -3,11 +3,11 @@
 # OpenELIS never uses this role, so its writes can be marked as replicated and not captured again.
 set -euo pipefail
 
-CTR="${PG_CONTAINER:-bahmni-local-bahmni-postgres-1}"
-PG_ADMIN="${PG_ADMIN:-postgres}"
+# shellcheck source=db.sh
+. "$(dirname "$0")/db.sh"
 ENV_FILE="$(cd "$(dirname "$0")/.." && pwd)/.env"
 TABLES_SH="$(cd "$(dirname "$0")/../.." && pwd)/sync/tables/tables.sh"
-psql_admin(){ podman exec "$CTR" psql -U "$PG_ADMIN" -d openelis "$@"; }
+psql_admin(){ pg_su -d openelis "$@"; }
 
 # Reuse the password in .env, or generate one and write it there.
 [ -f "$ENV_FILE" ] || { echo "  no .env at $ENV_FILE" >&2; exit 1; }
@@ -40,11 +40,8 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA clinlims TO clinlims_sink;
 ALTER DEFAULT PRIVILEGES IN SCHEMA clinlims
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO clinlims_sink;
 SQL
-podman cp "$TMP" "$CTR":/tmp/.clinlims_sink.sql >/dev/null
-podman exec "$CTR" chmod 600 /tmp/.clinlims_sink.sql
-psql_admin -v ON_ERROR_STOP=1 -q -f /tmp/.clinlims_sink.sql
-podman exec "$CTR" rm -f /tmp/.clinlims_sink.sql
-echo "  clinlims_sink role ready on ${CTR}"
+psql_admin -v ON_ERROR_STOP=1 -q -f "$TMP"
+echo "  clinlims_sink role ready"
 
 # Check the role can SELECT, INSERT and UPDATE every OpenELIS [down] table.
 DOWN="$(bash "$TABLES_SH" openelis down | cut -d: -f1)" || { echo "  could not read the OpenELIS [down] list" >&2; exit 1; }

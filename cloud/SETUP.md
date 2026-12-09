@@ -167,8 +167,8 @@ docker restart kafka-connect
 
 **Publish the CA and give clinics their login settings** (on a checkout that can push)
 ```bash
-cp certs/ca/ca.crt ${BASE_DIR}/sync/cloud-ca.pem
-git -C ${BASE_DIR} add sync/cloud-ca.pem && git -C ${BASE_DIR} commit -m "Cloud Kafka CA" && git -C ${BASE_DIR} push
+mkdir -p ${BASE_DIR}/sync/hub-ca && cp certs/ca/ca.crt ${BASE_DIR}/sync/hub-ca/${KAFKA_CLOUD_HOST}.pem
+git -C ${BASE_DIR} add sync/hub-ca/${KAFKA_CLOUD_HOST}.pem && git -C ${BASE_DIR} commit -m "Cloud Kafka CA" && git -C ${BASE_DIR} push
 echo "Each clinic's clinic/.env: REMOTE_KAFKA_BOOTSTRAP_SERVERS=${KAFKA_CLOUD_HOST}:9092 REMOTE_KAFKA_USERNAME=app REMOTE_KAFKA_SECURITY_PROTOCOL=SASL_SSL REMOTE_KAFKA_PASSWORD=$KAFKA_APP_PASSWORD"
 ```
 

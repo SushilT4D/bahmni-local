@@ -1,7 +1,7 @@
 -- Replication origins the clinic's down sinks claim, so the clinic's sources
 -- (origin=none) skip the rows those sinks write. One session holds an origin at a
 -- time: cloud_odoo is the Odoo down sink's, cloud_openelis the OpenELIS down sink's.
--- Run as superuser on the clinic's bahmni-postgres; origins are cluster-wide, the
+-- Run as superuser on the clinic's Postgres; origins are cluster-wide, the
 -- grants per database. Idempotent.
 SELECT 'origin '||o||': '||CASE WHEN EXISTS (SELECT 1 FROM pg_replication_origin WHERE roname=o)
        THEN 'exists' ELSE 'created '||pg_replication_origin_create(o)::text END

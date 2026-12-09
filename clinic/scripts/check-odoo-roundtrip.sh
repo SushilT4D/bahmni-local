@@ -26,12 +26,14 @@ BHS_SITE_NUMBER="$(env_get BHS_SITE_NUMBER)"
 USER_="$(env_get ODOO_ATOMFEED_USER)"
 PW="$(env_get ODOO_ATOMFEED_PASSWORD)"
 PORT="$(env_get ODOO_PORT)"; PORT="${PORT:-8069}"
-PG=bahmni-bahmni-postgres-1
+PG="this Mac's Postgres"
+# shellcheck source=db.sh
+. "$(dirname "${BASH_SOURCE[0]}")/db.sh"
 for k in SLUG BHS_SITE_NUMBER USER_ PW; do [ -n "${!k}" ] || fail "${k%_} is not set in ${ENV_FILE}"; done
 
 mark="ODOO-ROUNDTRIP-${SLUG}-$(date -u +%Y%m%dT%H%M%SZ)"
 id="$(printf "insert into res_partner (name, active, comment, create_date, write_date) values ('Odoo round-trip check %s', true, '%s', now(), now()) returning id" "$SLUG" "$mark" \
-  | "$CT" exec -i "$PG" psql -U postgres -d odoo -At 2>/dev/null | head -1 || true)"
+  | pg_su -d odoo -At 2>/dev/null | head -1 || true)"
 case "$id" in ''|*[!0-9]*) fail "could not insert the check row into res_partner in ${PG} (got '${id:-nothing}')" ;; esac
 [ $(( id % 10 )) -eq "$BHS_SITE_NUMBER" ] && ok "row ${id} is on this node's residue ${BHS_SITE_NUMBER}" \
   || fail "row ${id} is not on residue ${BHS_SITE_NUMBER}: res_partner_id_seq is not strided for this node"

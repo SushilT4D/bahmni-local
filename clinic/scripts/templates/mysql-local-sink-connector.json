@@ -5,7 +5,7 @@
     "tasks.max": "1",
     "topics": "${KAFKA_TOPICS}",
     "batch.size": "1",
-    "connection.url": "jdbc:mysql://bahmni-mysql:3306/openmrs?useSSL=false&allowPublicKeyRetrieval=true&sessionVariables=sql_log_bin=0",
+    "connection.url": "jdbc:mysql://host.containers.internal:3306/openmrs?useSSL=false&allowPublicKeyRetrieval=true&sessionVariables=sql_log_bin=0",
     "connection.username": "sink",
     "connection.password": "${OPENMRS_SINK_PASSWORD}",
     "connection.restart.on.errors": "true",

@@ -1,0 +1,58 @@
+[options]
+addons_path = /mnt/extra-addons,/opt/bahmni-erp/bahmni-addons,/opt/bahmni-erp/bahmni-addons/community_modules
+data_dir = /var/lib/odoo
+db_name = odoo
+dbfilter = .*
+limit_time_cpu = 1700
+limit_time_real = 1700
+admin_passwd = <set-me>
+; csv_internal_sep = ,
+; db_maxconn = 64
+; db_name = False
+; db_template = template1
+; debug_mode = False
+; email_from = False
+; limit_memory_hard = 2684354560
+; limit_memory_soft = 2147483648
+; limit_request = 8192
+; list_db = True
+; log_db = False
+; log_handler = [':INFO']
+; log_level = info
+; logfile = /var/log/odoo/odoo.log
+; longpolling_port = 8072
+; max_cron_threads = 2
+; osv_memory_age_limit = 1.0
+; osv_memory_count_limit = False
+; smtp_password = False
+; smtp_port = 25
+; smtp_server = localhost
+; smtp_ssl = False
+; smtp_user = False
+; workers = 0
+; xmlrpc = True
+; xmlrpc_interface =
+; xmlrpc_port = 8069
+; xmlrpcs = True
+; xmlrpcs_interface =
+; xmlrpcs_port = 8071
+
+/App/bahmni-std-cloud-package-master/config/homepage:
+total 36
+drwxr-xr-x. 2 root   root   4096 Jan 19  2026 .
+drwxr-xr-x. 4 ubuntu ubuntu 4096 Dec 21  2025 ..
+-rw-r--r--. 1 root   root    103 Dec 21  2025 bookmarks.yaml
+-rw-r--r--. 1 root   root      0 Dec 20  2025 custom.css
+-rw-r--r--. 1 root   root      0 Dec 20  2025 custom.js
+-rw-r--r--. 1 root   root     45 Dec 21  2025 docker.yaml
+-rw-r--r--. 1 root   root     32 Dec 21  2025 kubernetes.yaml
+-rw-r--r--. 1 root   root    104 Dec 21  2025 proxmox.yaml
+-rw-r--r--. 1 root   root   3222 Jan 19  2026 services.yaml
+-rw-r--r--. 1 root   root    184 Dec 21  2025 settings.yaml
+-rw-r--r--. 1 root   root    164 Dec 21  2025 widgets.yaml
+
+/App/bahmni-std-cloud-package-master/proxy-config:
+total 20
+drwxrwxr-x.  2 ubuntu ubuntu 4096 Jan  5  2026 .
+drwxrwxr-x. 21 ubuntu ubuntu 4096 Oct  8 12:37 ..
+-rw-rw-r--.  1 ubuntu ubuntu 9663 Jul  4  2024 bahmni-proxy.conf

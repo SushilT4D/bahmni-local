@@ -24,7 +24,7 @@ COMPOSE_PROJECT_NAME=bahmni   # name: in docker-compose.yml
 OM_USER="$(env_get "$E" OPENMRS_ATOMFEED_USER)"; OM_PASS="$(env_get "$E" OPENMRS_ATOMFEED_PASSWORD)"
 [ -n "${CT:-}" ] || setup_compose
 P="${COMPOSE_PROJECT_NAME}"
-OM="${P}-openmrs-1"; OE="${P}-openelis-1"; OC="${P}-odoo-connect-1"; MY="${P}-bahmni-mysql-1"
+OM="${P}-openmrs-1"; OE="${P}-openelis-1"; OC="${P}-odoo-connect-1"; MY="this Mac's MySQL"
 BASE="${PROXY_URL:-https://localhost}"
 code_of(){ curl -sk -o /dev/null -w '%{http_code}' --max-time 10 "$1" 2>/dev/null || true; }
 running(){ [ "$(ct inspect --format '{{.State.Running}}' "$1" 2>/dev/null || printf false)" = true ]; }
@@ -54,7 +54,7 @@ if [ "$READERS_ONLY" = 1 ]; then start_readers; ok "readers started"; exit 0; fi
 begin_task "refresh the lab test catalogue: ${NAME}"
 # 1. the concept has been pulled from the cloud server
 esc="$(printf '%s' "$NAME" | sed -e 's/\\/\\\\/g' -e "s/'/''/g")"
-n="$(printf "SELECT COUNT(*) FROM openmrs.concept_name WHERE name = '%s' AND voided = 0;\n" "$esc" | ct exec -i "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N -B' 2>/dev/null)" \
+n="$(printf "SELECT COUNT(*) FROM openmrs.concept_name WHERE name = '%s' AND voided = 0;\n" "$esc" | my_root -N -B 2>/dev/null)" \
   || fail "could not read this clinic's concept names in ${MY}: is MySQL running? Nothing was restarted"
 [ "${n:-0}" -gt 0 ] 2>/dev/null || fail "no concept named '${NAME}' in this clinic's database: its row has not been pulled from the cloud server yet (check the concept sinks: bash scripts/check-sink-tasks.sh), or the name is spelled differently. Nothing was restarted"
 ok "the concept '${NAME}' is in this clinic's database (${n} name row(s))"

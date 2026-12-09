@@ -49,11 +49,10 @@ css_code="$(lan_code "$O" "${css_path}")"
 [ -n "$css_path" ] && [ "$css_code" = 200 ] && ok "Odoo CSS bundle answers 200 (${css_path})" \
   || fail "Odoo CSS bundle does not answer 200 (path '${css_path:-none found}', code ${css_code:-none}): the login page renders unstyled -- ${COMPOSE_CMD} logs odoo | grep -i asset"
 bash scripts/preflight.sh || fail "clinic/scripts/preflight.sh reported a FAIL above"
-MY="${COMPOSE_PROJECT_NAME}-bahmni-mysql-1"
 # counter-check:begin
 # id counters at or above the seed's floors, read now that the applications
 . "${INSTALL_DIR}/state.sh"
-ai_of(){ printf "set session information_schema_stats_expiry=0; select auto_increment from information_schema.tables where table_schema='openmrs' and table_name='%s'" "$1" | ct exec -i "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N' 2>/dev/null | tail -1 || true; }
+ai_of(){ printf "set session information_schema_stats_expiry=0; select auto_increment from information_schema.tables where table_schema='openmrs' and table_name='%s'" "$1" | my_root -N 2>/dev/null | tail -1 || true; }
 v="$(counter_floor_verdicts "${REPO_DIR}/sync/tables/openmrs.conf" "${BHS_SITE_NUMBER}" ai_of)" || fail "$v"
 while IFS= read -r l; do if [ -n "$l" ]; then ok "${l#ok }"; fi; done <<EOF
 $v
@@ -72,13 +71,13 @@ ok "${v#ok }"
 
 . "${INSTALL_DIR}/state.sh"
 
-seed_now="$(printf "select property_value from openmrs.global_property where property='order.nextOrderNumberSeed'" | ct exec -i "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N' 2>/dev/null | tail -1 || true)"
+seed_now="$(printf "select property_value from openmrs.global_property where property='order.nextOrderNumberSeed'" | my_root -N 2>/dev/null | tail -1 || true)"
 v="$(order_seed_verdict "$seed_now" "${BHS_SITE_NUMBER}")" || fail "$v"
 ok "${v#ok }"
 
 # Patient search index: started last, in the background, only when search finds no patient yet.
 omrs_api(){ curl -sk --max-time 60 -u "${OPENMRS_ATOMFEED_USER}:${OPENMRS_ATOMFEED_PASSWORD}" "$@"; }
-probe="$(printf "select identifier from openmrs.patient_identifier where voided=0 order by patient_identifier_id limit 1" | ct exec -i "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N' 2>/dev/null || true)"
+probe="$(printf "select identifier from openmrs.patient_identifier where voided=0 order by patient_identifier_id limit 1" | my_root -N 2>/dev/null || true)"
 if [ -n "$probe" ] && has_text "$(omrs_api "https://localhost/openmrs/ws/rest/v1/patient?identifier=${probe}&v=custom:(uuid)" 2>/dev/null || true)" '"uuid"'; then
   skip "OpenMRS search index already finds ${probe}"
 else

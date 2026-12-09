@@ -55,7 +55,7 @@ services:
     environment:
       TZ: ${TZ}
       OMRS_DB_NAME: ${OPENMRS_DB_NAME:?}
-      OMRS_DB_HOSTNAME: bahmni-mysql
+      OMRS_DB_HOSTNAME: host.containers.internal   # the Mac's own MySQL (clinic/install/hostdb.sh)
       OMRS_DB_USERNAME: ${OPENMRS_DB_USERNAME:?}
       OMRS_DB_PASSWORD: ${OPENMRS_DB_PASSWORD:?}
       OMRS_CREATE_TABLES: ${OPENMRS_DB_CREATE_TABLES}
@@ -129,9 +129,6 @@ services:
       - ${EXTRA_ODOO_ADDONS_PATH}:/mnt/extra-addons
       - "${CONTAINER_DATA_PATH}/files/odoo:/var/lib/odoo/filestore"
       - "${CONTAINER_DATA_PATH}/config/odoo:/etc/odoo"
-    depends_on:
-      bahmni-postgres:
-        condition: service_healthy
     environment:
       TZ: ${TZ}
       HOST: ${ODOO_DB_SERVER}
@@ -147,7 +144,7 @@ services:
     platform: linux/arm64
     environment:
       SERVER_OPTS: ${ODOO_CONNECT_SERVER_OPTS:--Xms128m -Xmx384m -XX:MaxMetaspaceSize=192m}
-      ODOO_DB_SERVER: bahmni-postgres
+      ODOO_DB_SERVER: host.containers.internal
       IS_ODOO_16: "true"
       TZ: ${TZ}
       ODOO_DB_USERNAME: ${ODOO_DB_USER}
@@ -164,9 +161,6 @@ services:
       ODOO_PORT: ${ODOO_PORT}
       ODOO_ATOMFEED_USER: ${ODOO_ATOMFEED_USER}
       ODOO_ATOMFEED_PASSWORD: ${ODOO_ATOMFEED_PASSWORD}
-    depends_on:
-      bahmni-postgres:
-        condition: service_healthy
     logging: *log-config
     restart: ${RESTART_POLICY}
 
@@ -181,56 +175,6 @@ services:
     profiles: ["emr","local"]
     environment:
       TZ: ${TZ}
-    logging: *log-config
-    restart: ${RESTART_POLICY}
-
-  bahmni-mysql:
-    image: ${MYSQL_IMAGE:?}
-    restart: always
-    profiles: ["emr","local", "metabase", "bahmni-mart"]
-    command: >-
-      --character-set-server=utf8 --collation-server=utf8_general_ci
-      --sql-mode=NO_ENGINE_SUBSTITUTION
-      --auto-increment-increment=10 --auto-increment-offset=${BHS_SITE_NUMBER:?}
-      --server-id=${BHS_SITE_NUMBER:?}
-      --wait-timeout=604800 --interactive-timeout=604800
-    ports:
-      - 3306:3306
-    environment:
-      TZ: ${TZ}
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?}
-      MYSQL_DATABASE: ${OPENMRS_DB_NAME:?}
-      MYSQL_USER: ${OPENMRS_DB_USERNAME:?}
-      MYSQL_PASSWORD: ${OPENMRS_DB_PASSWORD:?}
-    volumes:
-      - mysql-data:/var/lib/mysql
-      - "${CONTAINER_DATA_PATH}/data/configuration_checksums:/configuration_checksums"
-      - "${CONTAINER_DATA_PATH}/config/mysql/sync-tuning.cnf:/etc/mysql/conf.d/sync-tuning.cnf:ro"
-    logging: *log-config
-
-  bahmni-postgres:
-    profiles: ["odoo", "local", "openelis"]
-    image: ${POSTGRES_IMAGE:?}
-    command: >-
-      postgres
-      -c wal_level=logical
-      -c max_replication_slots=10
-      -c max_wal_senders=10
-    volumes:
-      - postgres-data:/var/lib/postgresql/data
-      - '${CONTAINER_DATA_PATH}/files/postgresql:/filestore:ro'
-    healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -h localhost -U odoo']
-      interval: 10s
-      timeout: 5s
-      retries: 10
-    ports:
-      - '127.0.0.1:5432:5432'
-    environment:
-      TZ: ${TZ}
-      POSTGRES_USER: ${POSTGRES_SUPERUSER:?}
-      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?}
-      POSTGRES_DB: ${POSTGRES_DB:?}
     logging: *log-config
     restart: ${RESTART_POLICY}
 
@@ -256,9 +200,6 @@ services:
       OPENMRS_PORT: ${OPENMRS_PORT}
       OPENMRS_ATOMFEED_USER: ${OPENMRS_ATOMFEED_USER}
       OPENMRS_ATOMFEED_PASSWORD: ${OPENMRS_ATOMFEED_PASSWORD}
-    depends_on:
-      bahmni-postgres:
-        condition: service_healthy
     logging: *log-config
     restart: ${RESTART_POLICY}
 
@@ -284,7 +225,7 @@ services:
     environment:
       JAVA_TOOL_OPTIONS: ${ATOMFEED_CONSOLE_JAVA_OPTS:--Xmx256m}
       TZ: ${TZ}
-      OPENMRS_DB_HOST: bahmni-mysql
+      OPENMRS_DB_HOST: host.containers.internal
       OPENMRS_DB_NAME: ${OPENMRS_DB_NAME}
       OPENMRS_DB_USERNAME: ${OPENMRS_DB_USERNAME}
       OPENMRS_DB_PASSWORD: ${OPENMRS_DB_PASSWORD}
@@ -450,7 +391,3 @@ services:
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
       KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: connect
       KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: http://kafka-connect:8083
-
-volumes:
-  mysql-data:
-  postgres-data:

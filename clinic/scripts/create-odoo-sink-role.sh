@@ -3,8 +3,8 @@
 # Odoo never uses this role, so the write-origin guard can tell a replicated write by session_user.
 set -euo pipefail
 
-CTR="${PG_CONTAINER:-bahmni-local-bahmni-postgres-1}"
-PG_ADMIN="${PG_ADMIN:-postgres}"
+# shellcheck source=db.sh
+. "$(dirname "$0")/db.sh"
 ENV_FILE="$(cd "$(dirname "$0")/.." && pwd)/.env"
 
 # Reuse the password in .env, or generate one and write it there.
@@ -38,8 +38,5 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO odoo_sink;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO odoo_sink;
 SQL
-podman cp "$TMP" "$CTR":/tmp/.odoo_sink.sql >/dev/null
-podman exec "$CTR" chmod 600 /tmp/.odoo_sink.sql
-podman exec "$CTR" psql -U "$PG_ADMIN" -d odoo -v ON_ERROR_STOP=1 -q -f /tmp/.odoo_sink.sql
-podman exec "$CTR" rm -f /tmp/.odoo_sink.sql
-echo "  odoo_sink role ready on ${CTR}"
+pg_su -d odoo -v ON_ERROR_STOP=1 -q -f "$TMP"
+echo "  odoo_sink role ready"

@@ -28,6 +28,6 @@
     "delete.enabled": "true",
     "consumer.override.auto.offset.reset": "earliest",
     "value.converter.schemas.enable": "true",
-    "connection.url": "jdbc:postgresql://bahmni-postgres:5432/odoo"
+    "connection.url": "jdbc:postgresql://host.containers.internal:5432/odoo"
   }
 }

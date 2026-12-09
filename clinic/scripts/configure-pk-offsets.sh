@@ -16,11 +16,8 @@ TABLES_FILE="${TABLES_FILE:-${PROJECT_DIR}/../sync/tables/openmrs.conf}"
 SEED_MANIFEST="${SEED_MANIFEST:-}"
 # shellcheck source=../../sync/tables/tables.sh
 . "${PROJECT_DIR}/../sync/tables/tables.sh"
-MYSQL_SERVICE="${MYSQL_SERVICE:-bahmni-mysql}"
-# MYSQL_CONTAINER: the exact container name, skipping the lookup below. Compose
-# names containers <project>-<service>-1 (podman-compose: <project>_<service>_1);
-# the installer passes its own.
-MYSQL_CONTAINER="${MYSQL_CONTAINER:-}"
+# shellcheck source=db.sh
+. "${SCRIPT_DIR}/db.sh"
 
 DRY_RUN=false
 for arg in "$@"; do
@@ -53,20 +50,9 @@ env_value() {
   grep -E "^${key}=" "${ENV_FILE}" 2>/dev/null | head -1 | cut -d '=' -f 2- | tr -d '"' | tr -d "'" || true
 }
 
-resolve_container() {
-  local service="$1" name
-  if podman ps --format '{{.Names}}' | grep -qx "${service}"; then
-    echo "${service}"
-    return 0
-  fi
-  name="$(podman ps --format '{{.Names}}' | grep -E "(^|/)${service}$|[-_]${service}([-_][0-9]+)?$" | head -1 || true)"
-  [[ -n "$name" ]] || return 1
-  echo "$name"
-}
-
-# No -i: the tables loop reads TABLES_FILE on stdin; podman exec -i would drain it.
+# stdin is /dev/null: the tables loop reads TABLES_FILE on stdin.
 mysql_exec() {
-  podman exec -e MYSQL_PWD="${ROOT_PASSWORD}" "${MYSQL_CONTAINER}" mysql -N -uroot "${DB_NAME}" "$@" </dev/null
+  MYSQL_ROOT_PASSWORD="${ROOT_PASSWORD}" my_root -N "${DB_NAME}" "$@" </dev/null
 }
 
 mysql_exec_sql() {
@@ -102,7 +88,6 @@ next_in_series() {
 [[ -f "${CLINICS_JSON}" ]] || fail "Missing ${CLINICS_JSON}"
 [[ -f "${TABLES_FILE}" ]] || fail "Missing ${TABLES_FILE}"
 TABLE_RECS="$(up_tables_read "${TABLES_FILE}")" || fail "${TABLES_FILE} cannot be read as the clinic's table list (reason above)"
-command -v podman >/dev/null 2>&1 || fail "podman not found"
 
 BHS_LOCATION="$(env_value BHS_LOCATION)"
 [[ -n "${BHS_LOCATION}" ]] || fail "BHS_LOCATION not set in ${ENV_FILE}"
@@ -122,14 +107,13 @@ OFFSET="$(jq -r --arg s "${LOCATION_LC}" '.[$s].site_number // empty' "${CLINICS
 [[ "${OFFSET}" -ge 1 && "${OFFSET}" -le "${INCREMENT}" ]] \
   || fail "offset ${OFFSET} must be between 1 and INCREMENT (${INCREMENT})"
 
-[[ -n "${MYSQL_CONTAINER}" ]] || MYSQL_CONTAINER="$(resolve_container "${MYSQL_SERVICE}" || true)"
-[[ -n "${MYSQL_CONTAINER}" ]] || fail "MySQL container '${MYSQL_SERVICE}' is not running"
+[[ -x "$(mysql_bin mysql)" ]] || fail "no mysql client at $(mysql_bin mysql): the clinic installer's task 010 installs it"
 
 printf '%s\n' "${C_BOLD}configure-pk-offsets${C_RESET}"
 dim "clinic   : ${CLINIC_NAME} (BHS_LOCATION=${BHS_LOCATION})"
 dim "offset   : ${OFFSET}"
 dim "increment: ${INCREMENT}"
-dim "database : ${DB_NAME} @ ${MYSQL_CONTAINER}"
+dim "database : ${DB_NAME} @ ${MYSQL_SOCK}"
 [[ "${DRY_RUN}" == true ]] && warn "DRY-RUN — no changes will be applied"
 
 # -----------------------------
@@ -198,4 +182,4 @@ EOF
 echo ""
 ok "Done — ${updated} table(s) updated, ${skipped} skipped"
 dim "Globals persist via SET PERSIST (mysqld-auto.cnf in the MySQL data volume)."
-dim "Verify: podman exec ${MYSQL_CONTAINER} mysql -uroot -p… -e 'SELECT @@GLOBAL.auto_increment_increment, @@GLOBAL.auto_increment_offset'"
+dim "Verify: $(mysql_bin mysql) --socket=${MYSQL_SOCK} -uroot -p -e 'SELECT @@GLOBAL.auto_increment_increment, @@GLOBAL.auto_increment_offset'"

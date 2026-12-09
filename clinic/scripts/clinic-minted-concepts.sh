@@ -3,7 +3,7 @@
 #
 # Usage:
 #   clinic/scripts/clinic-minted-concepts.sh --hub-query
-#   clinic/scripts/clinic-minted-concepts.sh --hub-ids FILE [--rekey] [--container NAME] [--database DB]
+#   clinic/scripts/clinic-minted-concepts.sh --hub-ids FILE [--rekey] [--database DB]
 #
 # --rekey moves matching concepts to hub IDs. It refuses collisions, unsafe
 # references, or a running OpenMRS service.
@@ -15,13 +15,12 @@ REPO_DIR="${REPO_DIR:-$(cd "${HERE}/../.." && pwd)}"; export REPO_DIR
 . "${HERE}/../install/lib.sh"
 usage(){ sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
 die2(){ printf '  FAIL %s\n' "$*" >&2; exit 2; }
-MODE=check; HUBF=""; MY=""; DB=openmrs
+MODE=check; HUBF=""; MY="this Mac's MySQL"; DB=openmrs
 while [ $# -gt 0 ]; do
   case "$1" in
     --hub-query) MODE=query; shift ;;
     --hub-ids) HUBF="${2:?--hub-ids needs a file}"; shift 2 ;;
     --rekey) MODE=rekey; shift ;;
-    --container) MY="${2:?--container needs a name}"; shift 2 ;;
     --database) DB="${2:?--database needs a name}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die2 "unknown argument: $1" ;;
@@ -70,13 +69,8 @@ done
 
 E="${CLINIC_DIR}/.env"
 COMPOSE_PROJECT_NAME=bahmni   # name: in docker-compose.yml
-if [ -z "$MY" ]; then
-  [ -f "$E" ] || die2 "no ${E}: name the MySQL container with --container"
-  [ -n "${COMPOSE_PROJECT_NAME}" ] || die2 "clinic/.env has no COMPOSE_PROJECT_NAME: name the MySQL container with --container"
-  MY="${COMPOSE_PROJECT_NAME}-bahmni-mysql-1"
-fi
 [ -n "${CT:-}" ] || setup_compose
-my(){ ct exec -i "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N -B'; }
+my(){ my_root -N -B; }
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 TAB="$(printf '\t')"
 

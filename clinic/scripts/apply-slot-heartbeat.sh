@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Configure the heartbeat table, publication and source connectors.
-# Usage: scripts/apply-slot-heartbeat.sh <docker|podman> <pg-container> <pg-superuser> <odoo-source-name> <clinlims-source-name> [connect-url]
+# Usage: scripts/apply-slot-heartbeat.sh <odoo-source-name> <clinlims-source-name> [connect-url]
 set -euo pipefail
-T=$1; PG=$2; SU=$3; OSRC=$4; CSRC=$5; C=${6:-http://localhost:8083}
+OSRC=$1; CSRC=$2; C=${3:-http://localhost:8083}
 here=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=db.sh
+. "$here/scripts/db.sh"
 # Install the heartbeat table and publication in both databases.
-$T cp "$here/scripts/sql/apply-slot-heartbeat.sql" "$PG:/tmp/hb.sql"
-$T exec "$PG" psql -U "$SU" -d odoo     -v ON_ERROR_STOP=1 -v s=public   -v r=odoo_source     -v p=dbz_odoo_owned     -f /tmp/hb.sql | grep 'carries'
-$T exec "$PG" psql -U "$SU" -d openelis -v ON_ERROR_STOP=1 -v s=clinlims -v r=clinlims_source -v p=dbz_clinlims_owned -f /tmp/hb.sql | grep 'carries'
+pg_su -d odoo     -v ON_ERROR_STOP=1 -v s=public   -v r=odoo_source     -v p=dbz_odoo_owned     -f "$here/scripts/sql/apply-slot-heartbeat.sql" | grep 'carries'
+pg_su -d openelis -v ON_ERROR_STOP=1 -v s=clinlims -v r=clinlims_source -v p=dbz_clinlims_owned -f "$here/scripts/sql/apply-slot-heartbeat.sql" | grep 'carries'
 # Enable heartbeat events on both source connectors.
 patch() { # name schema
   curl -s "$C/connectors/$1/config" | python3 -c "

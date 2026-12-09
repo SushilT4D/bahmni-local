@@ -161,4 +161,4 @@ python3 "${ROOT}/scripts/_fill_template.py" --mark "$OUT/mysql-local-sink-all.js
 
 echo "  mysql-local-sink-all.json: one down sink for ${#TABLES[@]} tables"
 echo "  mirrored topic : ${SRC_PREFIX}all"
-echo "  target         : bahmni-mysql:3306/openmrs"
+echo "  target         : host.containers.internal:3306/openmrs"

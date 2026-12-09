@@ -28,18 +28,31 @@ DRY="${DRY:-0}"
 PROFILES="--profile local --profile debezium --profile openelis"
 
 # Colour only on a terminal, and never with NO_COLOR set.
-C_RED=''; C_ORG=''; C_GRN=''; C_BLD=''; C_OFF=''
-if [ -z "${NO_COLOR:-}" ] && [ -t 2 ]; then C_RED=$'\033[31m'; C_ORG=$'\033[38;5;208m'; C_OFF=$'\033[0m'; fi
-if [ -z "${NO_COLOR:-}" ] && [ -t 1 ]; then C_GRN=$'\033[32m'; C_BLD=$'\033[1m'; fi
+C_RED=''; C_ORG=''; C_GRN=''; C_BLD=''; C_DIM=''; C_OFF=''
+# Decided once, on the terminal install.sh starts on, and inherited by the tasks, whose output goes through tee.
+if [ -z "${INSTALL_COLOR:-}" ]; then
+  INSTALL_COLOR=0; [ -z "${NO_COLOR:-}" ] && [ -t 1 ] && INSTALL_COLOR=1
+  export INSTALL_COLOR
+fi
+if [ "${INSTALL_COLOR}" = 1 ]; then
+  C_RED=$'\033[31m'; C_ORG=$'\033[38;5;208m'; C_OFF=$'\033[0m'
+  C_GRN=$'\033[32m'; C_BLD=$'\033[1m'; C_DIM=$'\033[2m'
+fi
 C_OUT_OFF=''; [ -z "$C_GRN" ] || C_OUT_OFF=$'\033[0m'
 
 log(){   printf '%s\n' "$*"; }
-info(){  printf '  %s\n' "$*"; }
+info(){  printf '  %s%s%s\n' "$C_DIM" "$*" "$C_OUT_OFF"; }
 ok(){    printf '  %sok%s   %s\n' "$C_GRN" "$C_OUT_OFF" "$*"; }
-skip(){  printf '  skip %s\n' "$*"; }
+skip(){  printf '  %sskip %s%s\n' "$C_DIM" "$*" "$C_OUT_OFF"; }
 warn(){  printf '  %sWARN %s%s\n' "$C_ORG" "$*" "$C_OFF" >&2; }
 fail(){  printf '  %sFAIL %s%s\n' "$C_RED" "$*" "$C_OFF" >&2; exit 1; }
 begin_task(){ printf '\n%s== %s ==%s\n' "$C_BLD" "$*" "$C_OUT_OFF"; }
+banner(){ printf '\n%s===== %s =====%s\n' "$C_BLD" "$*" "$C_OUT_OFF"; }
+brew_install(){ # FORMULA : brew's output only when it fails
+  local out
+  out="$(brew install "$1" 2>&1)" || { printf '%s\n' "$out" | tail -20; fail "brew install $1 failed"; }
+  ok "$1 installed ($(brew list --versions "$1" | awk '{print $2}'))"
+}
 require_cmd(){ command -v "$1" >/dev/null 2>&1 || fail "missing command: $1${2:+ -- $2}"; }
 
 _on_err(){
@@ -281,18 +294,23 @@ cloud_protocol(){
 
 cloud_tls(){ case "$(cloud_protocol)" in *SSL) return 0 ;; *) return 1 ;; esac; }
 
-CLOUD_CA_KEPT="${CLINIC_DIR}/certs/cloud-ca.pem"
-if [ -z "${CLOUD_CA:-}" ]; then
-  if [ -s "${CLOUD_CA_KEPT}" ]; then CLOUD_CA="${CLOUD_CA_KEPT}"; else CLOUD_CA="${REPO_DIR}/sync/cloud-ca.pem"; fi
-fi
+hub_host(){ # -> the hub's host name: the first of REMOTE_KAFKA_BOOTSTRAP_SERVERS, without its port
+  local b="${REMOTE_KAFKA_BOOTSTRAP_SERVERS:-}"
+  [ -n "$b" ] || b="$(env_get "${CLINIC_DIR}/.env" REMOTE_KAFKA_BOOTSTRAP_SERVERS 2>/dev/null || true)"
+  b="${b%%,*}"; printf '%s\n' "${b%:*}"
+}
+
+# The hub's CA certificate: CLOUD_CA when given, else sync/hub-ca/<hub host>.pem (one file per hub).
+hub_ca(){ printf '%s\n' "${CLOUD_CA:-${REPO_DIR}/sync/hub-ca/$(hub_host).pem}"; }
 
 cloud_truststore(){
   local out="$1" img="$2" listing
-  [ -s "${CLOUD_CA}" ] || fail "the hub link is $(cloud_protocol) but ${CLOUD_CA#${REPO_DIR}/} (the hub's certificate) is missing"
+  local ca; ca="$(hub_ca)"
+  [ -s "$ca" ] || fail "the hub link is $(cloud_protocol) but ${ca#${REPO_DIR}/} (the CA certificate of $(hub_host)) is missing"
   TSPW="${REMOTE_KAFKA_SSL_TRUSTSTORE_PASSWORD:?}" ct run --rm -i -e TSPW --entrypoint sh "$img" -c \
     'cat > /tmp/ca.pem && keytool -importcert -noprompt -alias hub -file /tmp/ca.pem -keystore /tmp/t.p12 -storetype PKCS12 -storepass:env TSPW >/dev/null 2>&1 && cat /tmp/t.p12' \
-    < "${CLOUD_CA}" > "${out}.new" || { rm -f "${out}.new"; fail "keytool in ${img} could not make a truststore from ${CLOUD_CA#${REPO_DIR}/}"; }
-  [ -s "${out}.new" ] || { rm -f "${out}.new"; fail "the truststore made from ${CLOUD_CA#${REPO_DIR}/} is empty"; }
+    < "$ca" > "${out}.new" || { rm -f "${out}.new"; fail "keytool in ${img} could not make a truststore from ${ca#${REPO_DIR}/}"; }
+  [ -s "${out}.new" ] || { rm -f "${out}.new"; fail "the truststore made from ${ca#${REPO_DIR}/} is empty"; }
   mv "${out}.new" "$out"; chmod 644 "$out"
   listing="$(TSPW="${REMOTE_KAFKA_SSL_TRUSTSTORE_PASSWORD}" ct run --rm -i -e TSPW --entrypoint sh "$img" -c \
     'cat > /tmp/t.p12 && keytool -list -keystore /tmp/t.p12 -storetype PKCS12 -storepass:env TSPW' < "$out" 2>&1 || true)"
@@ -301,17 +319,19 @@ cloud_truststore(){
 
 clinic_slugs(){ jq -r 'keys_unsorted[] | select(. != "cloud")' "${CLINICS_JSON}"; }
 
-node_mem_mb(){ # memory the database server can see, in MB; NODE_MEM_MB overrides
+node_mem_mb(){ # memory the Mac keeps outside the podman machine, in MB; NODE_MEM_MB overrides
   if [ -n "${NODE_MEM_MB:-}" ]; then printf '%s\n' "$NODE_MEM_MB"; return; fi
-  local m; m="$(podman machine inspect --format '{{.Resources.Memory}}' 2>/dev/null || true)"
-  case "$m" in ''|*[!0-9]*) m="$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1048576 ))" ;; esac
-  printf '%s\n' "$m"
+  local host vm
+  host="$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1048576 ))"
+  vm="$(podman machine inspect --format '{{.Resources.Memory}}' 2>/dev/null || true)"
+  case "$vm" in ''|*[!0-9]*) vm="${MACHINE_MIB}" ;; esac
+  printf '%s\n' "$(( host > vm ? host - vm : 0 ))"
 }
 
-mysql_pool_mb(){ # MEM_MB -> buffer pool MB: a fifth, 128 MB steps, 512..4096 (the rest of the stack shares a 10 GiB VM)
+mysql_pool_mb(){ # MEM_MB -> buffer pool MB: a third, 128 MB steps, 512..4096 (macOS and Postgres share the rest)
   local mem="${1:-0}" mb
   case "$mem" in ''|*[!0-9]*) mem=0 ;; esac
-  mb=$(( mem / 5 / 128 * 128 ))
+  mb=$(( mem / 3 / 128 * 128 ))
   [ "$mb" -gt 4096 ] && mb=4096
   [ "$mb" -lt 512 ] && mb=512
   printf '%s\n' "$mb"
@@ -321,7 +341,8 @@ mysql_tuning_cnf(){ # POOL_MB -> the conf.d file's text
   printf '# rendered by the installer from the memory this node gives its database server\n[mysqld]\ninnodb_buffer_pool_size = %sM\ninnodb_redo_log_capacity = 512M\nsql_mode = NO_ENGINE_SUBSTITUTION\n' "$1"
 }
 
-mysql_ready(){ [ "$(ct exec "$1" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -h127.0.0.1 -uroot -N -e "select 1"' 2>/dev/null)" = 1 ]; }
+# shellcheck source=../scripts/db.sh
+. "${CLINIC_DIR}/scripts/db.sh"
 
 clinic_table(){ jq -r 'to_entries[] | select(.key != "cloud") | "  \(.key | . + "          " | .[0:10]) site \(.value.site_number // "-" | tostring | . + "  " | .[0:2])  MRN \(.value.mrn_prefix // "-")"' "${CLINICS_JSON}"; }
 
@@ -503,7 +524,6 @@ image_choices_report(){
     fi
   done
 
-  [ "$n" -gt 0 ] || info "application images: the defaults in sync/versions.env"
 }
 
 run_tasks(){ # RESUME_HINT : every task in order; ONLY / FROM honoured
@@ -546,7 +566,7 @@ capture_filter_check(){
     return 1
   fi
 
-  off="$(printf 'select @@global.auto_increment_offset' | ct exec -i "${COMPOSE_PROJECT_NAME}-bahmni-mysql-1" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N' 2>/dev/null | tail -1 || true)"
+  off="$(my_root -N -e 'select @@global.auto_increment_offset' 2>/dev/null | tail -1 || true)"
   floors="${STATE_FILE:-${CLINIC_DIR}/.install-state}"
   v="$(origin_filter_verdict "$reg" "${REPO_DIR}/sync/tables/openmrs.conf" "$floors" "$off")"
   rc=$?

@@ -9,11 +9,6 @@ MEM_FLOOR_MB=${MEM_FLOOR_MB:-1024}
 WAIT_FLOOR=${WAIT_FLOOR:-28800}
 SLOT_FLOOR_MB=${SLOT_FLOOR_MB:-2048}
 
-# Service names, not container names: the container carries the compose project
-# prefix, which differs per node (bahmni-local-*, bahmni-ghated-*).
-MYSQL_SERVICE=${MYSQL_SERVICE:-bahmni-mysql}
-PG_SERVICE=${PG_SERVICE:-bahmni-postgres}
-PG_USER=${PG_USER:-odoo}
 PG_DB=${PG_DB:-openelis}
 KAFKA_SERVICE=${KAFKA_SERVICE:-kafka}
 KAFKA_BOOTSTRAP=${KAFKA_BOOTSTRAP:-kafka:29092}
@@ -32,7 +27,17 @@ echo "== $(hostname -s) ($CT) =="
 resolve(){ "$CT" ps --format '{{.Names}}' 2>/dev/null \
   | grep -E "(^|[-_])$1([-_][0-9]+)?$" | head -1; }
 
-MY=$(resolve "$MYSQL_SERVICE"); PG=$(resolve "$PG_SERVICE"); KF=$(resolve "$KAFKA_SERVICE")
+KF=$(resolve "$KAFKA_SERVICE")
+# MySQL and Postgres run on this Mac (scripts/db.sh), not in containers.
+DB_SH="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)/db.sh"
+[ -f "$DB_SH" ] || DB_SH="${PREFLIGHT_REPO:-}/clinic/scripts/db.sh"
+MY=; PG=
+if [ -f "$DB_SH" ]; then
+  # shellcheck source=db.sh
+  . "$DB_SH"
+  mysql_ready && MY=1
+  pg_ready && PG=1
+fi
 
 # Resolve the checkout from Compose labels; this script may be piped over stdin.
 REPO=${PREFLIGHT_REPO:-}
@@ -87,16 +92,15 @@ else
 fi
 
 # --- MySQL wait_timeout -----------------------------------------------------
-# Password read from the container's own env, so it never appears out here.
 if [ -n "$MY" ]; then
-  wt=$("$CT" exec "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -N -uroot -e "select @@global.wait_timeout"' 2>/dev/null)
+  wt=$(my_root -N -e "select @@global.wait_timeout" 2>/dev/null)
   [ -n "$wt" ] && { [ "$wt" -ge "$WAIT_FLOOR" ] \
     && ok "mysql wait_timeout $wt" || bad "mysql wait_timeout $wt < $WAIT_FLOOR (an idle sink connection would die)"; }
-else bad "mysql service '$MYSQL_SERVICE' not running"; fi
+else bad "mysql on this Mac is not answering (launchctl print system/com.bahmni.mysql)"; fi
 
 # --- PG replication slots ---------------------------------------------------
 if [ -n "$PG" ]; then
-  slots=$("$CT" exec "$PG" psql -U "$PG_USER" -d "$PG_DB" -tAc \
+  slots=$(pg_su -d "$PG_DB" -tAc \
     "select slot_name||' '||active||' '||(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)/1048576)::int from pg_replication_slots" 2>/dev/null)
   while read -r s a mb; do
     [ -z "$s" ] && continue
@@ -104,7 +108,7 @@ if [ -n "$PG" ]; then
     [ "${mb:-0}" -le "$SLOT_FLOOR_MB" ] \
       && ok "slot $s retains ${mb} MB" || bad "slot $s retains ${mb} MB > ${SLOT_FLOOR_MB} MB"
   done <<< "$slots"
-else bad "postgres service '$PG_SERVICE' not running"; fi
+else bad "postgres on this Mac is not answering (launchctl print system/com.bahmni.postgres)"; fi
 
 # --- Unsynced tables tied to synced ones -------------------
 # Warn about unsynced tables linked to synced tables; tests extract the helpers.
@@ -175,10 +179,10 @@ else
       local label="$1" db="$2" schema="$3" conf="${TABLES_D}/$1.conf" synced sql out filtered
       synced="$(up_section_tables "$conf")"
       if [ -z "$synced" ]; then echo "  note unsynced-tables check ($label): no [up] tables in $conf"; return; fi
-      if [ -z "$PG" ]; then echo "  note unsynced-tables check ($label): postgres service '$PG_SERVICE' not running"; return; fi
+      if [ -z "$PG" ]; then echo "  note unsynced-tables check ($label): postgres on this Mac is not answering"; return; fi
       # shellcheck disable=SC2086
       sql="$(unsynced_check_sql "$schema" $synced)"
-      out="$("$CT" exec -i "$PG" psql -U odoo -d "$db" -At -c "$sql" 2>/dev/null)"
+      out="$(pg_su -d "$db" -At -c "$sql" 2>/dev/null)"
       filtered="$(printf '%s\n' "$out" | filter_unsynced_allowlist "$label" "$ALLOW_F")"
       if [ -z "$filtered" ]; then
         ok "unsynced-tables check ($label): none outside sync/unsynced-allowlist.conf"

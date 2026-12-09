@@ -12,12 +12,10 @@ fi
 
 setup_compose; cd "${CLINIC_DIR}"
 E="${CLINIC_DIR}/.env"; set -a; . "$E"; set +a
-MY="${COMPOSE_PROJECT_NAME}-bahmni-mysql-1"
-PG="${COMPOSE_PROJECT_NAME}-bahmni-postgres-1"
-mysql_root(){ ct exec -i "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N'; }
+mysql_root(){ my_root -N; }
 
 . "${INSTALL_DIR}/state.sh"
-CLINICS_JSON="${CLINICS_JSON}" MYSQL_CONTAINER="$MY" SEED_MANIFEST="${STATE_FILE}" bash scripts/configure-pk-offsets.sh >/dev/null
+CLINICS_JSON="${CLINICS_JSON}" SEED_MANIFEST="${STATE_FILE}" bash scripts/configure-pk-offsets.sh >/dev/null
 inc_off="$(printf 'select @@auto_increment_increment, @@auto_increment_offset' | mysql_root | tr '\t' ' ')"
 check_eq "mysql increment/offset" "$inc_off" "10 ${BHS_SITE_NUMBER}"
 
@@ -63,36 +61,36 @@ ok "${v#ok }"
 # order-seed:end
 
 # clinlims-floors:begin
-elis_seq(){ clinlims_seq_sql "$1" | ct exec -i "$PG" psql -U postgres -d openelis -v ON_ERROR_STOP=1 -At; }
+elis_seq(){ clinlims_seq_sql "$1" | pg_su -d openelis -v ON_ERROR_STOP=1 -At; }
 v="$(record_clinlims_floors elis_seq)" || fail "$v"
 while IFS= read -r l; do if [ -n "$l" ]; then ok "${l#ok }"; fi; done <<EOF
 $v
 EOF
 
 # clinlims-floors:end
-o="$(ct exec -i "$PG" psql -U postgres -d openelis -v ON_ERROR_STOP=1 -v residue="${BHS_SITE_NUMBER}" -qAt -f /dev/stdin < scripts/sql/openelis/apply-sequence-striding.sql 2>&1)" \
+o="$(pg_su -d openelis -v ON_ERROR_STOP=1 -v residue="${BHS_SITE_NUMBER}" -qAt -f /dev/stdin < scripts/sql/openelis/apply-sequence-striding.sql 2>&1)" \
   || fail "the OpenELIS sequences could not be strided above their rows: $(printf '%s\n' "$o" | sed -n 's/^.*ERROR: *//p' | head -1)"
 ok "$(printf '%s\n' "$o" | grep '^clinlims sequences step 10' | tail -1)"
 
 ODOO_TABLES="$(subsystem_tables odoo | tr '\n' ',' | sed 's/,$//')"
 [ -n "${ODOO_TABLES}" ] || fail "no tables in the [up] section of ${REPO_DIR}/sync/tables/odoo.conf"
-ct exec -i "$PG" psql -U postgres -d odoo -v residue="${BHS_SITE_NUMBER}" -v tables="${ODOO_TABLES}" -q -f /dev/stdin < scripts/sql/odoo/apply-odoo-sequence-striding.sql
-ct exec -i "$PG" psql -U postgres -d odoo -v residue="${BHS_SITE_NUMBER}" -q -f /dev/stdin < scripts/sql/odoo/apply-master-sequence-striding.sql
-bad="$(printf "select sequencename||':'||increment_by||':'||(last_value %% 10) from pg_sequences where (schemaname='clinlims') and (increment_by<>10 or last_value %% 10 <> ${BHS_SITE_NUMBER}) limit 3" | ct exec -i "$PG" psql -U postgres -d openelis -At | tr '\n' ' ')"
+pg_su -d odoo -v residue="${BHS_SITE_NUMBER}" -v tables="${ODOO_TABLES}" -q -f /dev/stdin < scripts/sql/odoo/apply-odoo-sequence-striding.sql
+pg_su -d odoo -v residue="${BHS_SITE_NUMBER}" -q -f /dev/stdin < scripts/sql/odoo/apply-master-sequence-striding.sql
+bad="$(printf "select sequencename||':'||increment_by||':'||(last_value %% 10) from pg_sequences where (schemaname='clinlims') and (increment_by<>10 or last_value %% 10 <> ${BHS_SITE_NUMBER}) limit 3" | pg_su -d openelis -At | tr '\n' ' ')"
 [ -z "$bad" ] && ok "clinlims sequences: increment 10, residue ${BHS_SITE_NUMBER}" || fail "clinlims sequences off-residue: ${bad}"
-bad="$(printf "select sequencename||':'||increment_by||':'||(last_value %% 10) from pg_sequences where sequencename in ('res_partner_id_seq','sale_order_id_seq','product_product_id_seq') and (increment_by<>10 or last_value %% 10 <> ${BHS_SITE_NUMBER})" | ct exec -i "$PG" psql -U postgres -d odoo -At | tr '\n' ' ')"
+bad="$(printf "select sequencename||':'||increment_by||':'||(last_value %% 10) from pg_sequences where sequencename in ('res_partner_id_seq','sale_order_id_seq','product_product_id_seq') and (increment_by<>10 or last_value %% 10 <> ${BHS_SITE_NUMBER})" | pg_su -d odoo -At | tr '\n' ' ')"
 [ -z "$bad" ] && ok "odoo sequences: increment 10, residue ${BHS_SITE_NUMBER}" || fail "odoo sequences off-residue: ${bad}"
 
 address_seq_bad=""
 for seq in village_village_id_seq state_district_id_seq district_subdistrict_id_seq res_partner_attributes_id_seq; do
-  inc="$(printf "select increment_by from pg_sequences where sequencename='%s'" "$seq" | ct exec -i "$PG" psql -U postgres -d odoo -At)"
+  inc="$(printf "select increment_by from pg_sequences where sequencename='%s'" "$seq" | pg_su -d odoo -At)"
   [ "$inc" = 10 ] || { address_seq_bad="${address_seq_bad} ${seq}(increment_by=${inc:-missing})"; continue; }
-  lv="$(printf 'select last_value from public.%s' "$seq" | ct exec -i "$PG" psql -U postgres -d odoo -At)"
+  lv="$(printf 'select last_value from public.%s' "$seq" | pg_su -d odoo -At)"
   [ -n "$lv" ] && [ $((lv % 10)) -eq "${BHS_SITE_NUMBER}" ] || address_seq_bad="${address_seq_bad} ${seq}(last_value=${lv:-NULL})"
 done
 
 [ -z "$address_seq_bad" ] && ok "address odoo sequences: increment 10, residue ${BHS_SITE_NUMBER}" || fail "address odoo sequences off-residue:${address_seq_bad}"
 
-for db in odoo openelis; do ct exec -i "$PG" psql -U postgres -d "$db" -q -f /dev/stdin < scripts/sql/apply-replication-origin.sql >/dev/null; done
-origins="$(printf "select count(*) from pg_replication_origin where roname in ('cloud_odoo','cloud_openelis')" | ct exec -i "$PG" psql -U postgres -At)"
+for db in odoo openelis; do pg_su -d "$db" -q -f /dev/stdin < scripts/sql/apply-replication-origin.sql >/dev/null; done
+origins="$(printf "select count(*) from pg_replication_origin where roname in ('cloud_odoo','cloud_openelis')" | pg_su -At)"
 [ "${origins:-0}" -eq 2 ] && ok "replication origins cloud_odoo and cloud_openelis" || fail "replication origins missing: ${origins:-0} of cloud_odoo, cloud_openelis"

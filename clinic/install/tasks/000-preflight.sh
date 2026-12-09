@@ -20,15 +20,23 @@ preflight_mysql_read(){
     return 0
   fi
 
-  local p q
-  p=bahmni
+  local q
   if [ "$1" = --stride ]; then q='select @@auto_increment_increment, @@auto_increment_offset'
   else q="$(printf "set session information_schema_stats_expiry=0; select auto_increment from information_schema.tables where table_schema='openmrs' and table_name='%s'" "$1")"; fi
-  [ -n "${CT:-}" ] || setup_compose
-  printf '%s\n' "$q" | ct exec -i "${p}-bahmni-mysql-1" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N' 2>/dev/null | tail -1 | tr '\t' ' ' || true
+  printf '%s\n' "$q" | my_root -N 2>/dev/null | tail -1 | tr '\t' ' ' || true
 }
 
-v="$(node_counters_verdict "$(stamp_get STATE)" "${REPO_DIR}/sync/tables/openmrs.conf" "${BHS_SITE_NUMBER}" preflight_mysql_read)" || fail "$v"
+# Before task 050 moves the data from the podman volume, this Mac's MySQL has no openmrs; 060 checks the counters after the move.
+st="$(stamp_get STATE)"; v=''
+if [ "$st" = SEEDED ] && [ -z "${PREFLIGHT_AUTO_INCREMENT:-}" ]; then
+  if [ ! -d "${MYSQL_DATADIR}/mysql" ]; then st=MOVING
+  elif mysql_ready && [ -z "$(my_root -N -e "select 1 from information_schema.schemata where schema_name='openmrs'" 2>/dev/null)" ]; then st=MOVING; fi
+fi
+if [ "$st" = MOVING ]; then
+  skip "id counters: openmrs is not yet on this Mac's MySQL (task 050 moves it)"
+else
+  v="$(node_counters_verdict "$st" "${REPO_DIR}/sync/tables/openmrs.conf" "${BHS_SITE_NUMBER}" preflight_mysql_read)" || fail "$v"
+fi
 while IFS= read -r l; do
   case "$l" in skip\ *) ok "${l#skip }" ;; ok\ *) ok "${l#ok }" ;; esac
 done <<EOF
@@ -86,16 +94,18 @@ if podman machine list --format '{{.Name}}' 2>/dev/null | grep -q .; then
   got="$(podman machine inspect --format '{{.Resources.CPUs}} {{.Resources.Memory}} {{.Resources.DiskSize}} {{.Rootful}}' 2>/dev/null || true)"
   want="${MACHINE_CPUS} ${MACHINE_MIB} ${MACHINE_DISK_GB} true"
   [ "$got" = "$want" ] && ok "podman machine: ${MACHINE_CPUS} CPU, ${MACHINE_MIB} MiB, ${MACHINE_DISK_GB} GiB, rootful" \
-    || fail "podman machine is '${got}' (CPU MiB GiB rootful), clinics run '${want}': podman machine stop; podman machine set --rootful --cpus ${MACHINE_CPUS} --memory ${MACHINE_MIB} --disk-size ${MACHINE_DISK_GB}; podman machine start (a disk only grows)"
+    || info "podman machine is '${got}' (CPU MiB GiB rootful); task 010 sets it to '${want}'"
 else
   ok "no podman machine yet (task 010 creates one)"
 fi
 
 # macos-facts:end
 published="$(podman ps --format '{{.Names}} {{.Ports}}' 2>/dev/null || true)"
-for p in 80 443 5432 8052 8083 9092; do
+for p in 80 443 3306 5432 8052 8083 9092; do
   holder="$(printf '%s\n' "$published" | awk -v p=":${p}->" 'index($0, p) {print $1; exit}')"
+  cmd="$(lsof -nP -iTCP:"$p" -sTCP:LISTEN -Fc 2>/dev/null | sed -n 's/^c//p' | head -1 || true)"
   if [ -n "$holder" ]; then ok "port $p held by this node's container ${holder}"
+  elif { [ "$p" = 3306 ] && [ "$cmd" = mysqld ]; } || { [ "$p" = 5432 ] && [ "$cmd" = postgres ]; }; then ok "port $p held by this Mac's ${cmd}"
   elif port_in_use "$p"; then fail "port $p is already in use on this host (netstat -an | grep LISTEN names the holder's address)"
   else ok "port $p free"; fi
 done

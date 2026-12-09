@@ -10,7 +10,7 @@ for k in OPENMRS_ATOMFEED_USER OPENMRS_ATOMFEED_PASSWORD; do
   [ -n "${!k:-}" ] || { [ -f "$E" ] && v="$(env_get "$E" "$k")" && [ -n "$v" ] && printf -v "$k" '%s' "$v"; } || fail "${k} is not set and not in ${E}"
 done
 [ -n "${CT:-}" ] || setup_compose
-OM="${COMPOSE_PROJECT_NAME}-openmrs-1"; PGC="${COMPOSE_PROJECT_NAME}-bahmni-postgres-1"
+OM="${COMPOSE_PROJECT_NAME}-openmrs-1"
 OC="${COMPOSE_PROJECT_NAME}-odoo-connect-1"; EL="${COMPOSE_PROJECT_NAME}-openelis-1"
 
 running(){ [ "$(ct inspect --format '{{.State.Running}}' "$1" 2>/dev/null || printf false)" = true ]; }
@@ -24,6 +24,7 @@ if running "$EL"; then el_was_up=1; ensure_stopped "$EL" || fail "OpenELIS would
 # so ON CONFLICT cannot work), and the removal of one. Only the three columns
 # every odoo-connect and OpenELIS table has.
 PARK_SQL="$(cat <<'SQL'
+DELETE FROM markers WHERE feed_uri=:'f' AND ctid <> (SELECT min(ctid) FROM markers WHERE feed_uri=:'f');
 UPDATE markers SET last_read_entry_id=:'e', feed_uri_for_last_read_entry=:'p' WHERE feed_uri=:'f';
 INSERT INTO markers (feed_uri, last_read_entry_id, feed_uri_for_last_read_entry) SELECT :'f', :'e', :'p' WHERE NOT EXISTS (SELECT 1 FROM markers WHERE feed_uri=:'f');
 SQL
@@ -32,13 +33,13 @@ CLEAR_SQL="$(cat <<'SQL'
 DELETE FROM markers WHERE feed_uri=:'f';
 SQL
 )"
-# mk DB SCHEMA [FEED ENTRY PAGE] : psql on bahmni-postgres with the values as
+# mk DB SCHEMA [FEED ENTRY PAGE] : psql on this Mac's Postgres with the values as
 # psql variables (never interpolated into SQL text), the markers table found
 # through the search path
 mk(){
   local db="$1" sch="$2"; shift 2
   { printf 'SET search_path=%s;\n' "$sch"; cat; } \
-    | ct exec -i "$PGC" sh -c 'psql -U postgres -d "$1" -v ON_ERROR_STOP=1 -q -At -v f="$2" -v e="$3" -v p="$4"' _ "$db" "${1:-}" "${2:-}" "${3:-}"
+    | pg_su -d "$db" -v ON_ERROR_STOP=1 -q -At -v f="${1:-}" -v e="${2:-}" -v p="${3:-}"
 }
 feed(){ # NAME : sets FEED_CODE and FEED_BODY from this clinic's OpenMRS
   # The feed is outside the REST API: log in for a session first, as the readers do.

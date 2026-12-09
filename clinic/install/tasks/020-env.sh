@@ -23,7 +23,7 @@ mem_mb="$(node_mem_mb)"
 pool_mb="$(mysql_pool_mb "$mem_mb")"
 mkdir -p "${CLINIC_DIR}/config/mysql"
 mysql_tuning_cnf "$pool_mb" > "${CLINIC_DIR}/config/mysql/sync-tuning.cnf"
-ok "mysql tuning: buffer pool ${pool_mb} MB (node memory ${mem_mb} MB), redo log 512 MB -> config/mysql/sync-tuning.cnf"
+ok "mysql tuning: buffer pool ${pool_mb} MB (${mem_mb} MB left outside the podman machine), redo log 512 MB -> config/mysql/sync-tuning.cnf"
 
 IDENTITY_KEYS="BHS_LOCATION MYSQL_SERVER_NAME BHS_SITE_NUMBER DEBEZIUM_SERVER_ID"
 for k in $IDENTITY_KEYS; do
@@ -40,6 +40,7 @@ put KAFKA_CLUSTER_ID "$(kafka_cluster_id)"
 put RESTART_POLICY always
 
 put OPENMRS_MEM_LIMIT 6g
+put ODOO_DB_SERVER "${DB_HOST_FROM_CONTAINERS}"; put OPENELIS_DB_SERVER "${DB_HOST_FROM_CONTAINERS}"   # the Mac's own Postgres
 put REMOTE_SERVER_NAME bahmni-cloud
 put ODOO_HOST odoo; put ODOO_PORT 8069
 versions_put "$T"   # every fleet pin from sync/versions.env, the one place they live
@@ -51,15 +52,13 @@ put MAIL_USER ""; put MAIL_PASSWORD ""; put MAIL_FROM none@localhost
 put REMOTE_KAFKA_BOOTSTRAP_SERVERS "${REMOTE_KAFKA_BOOTSTRAP_SERVERS}"
 put REMOTE_KAFKA_USERNAME "${REMOTE_KAFKA_USERNAME}"
 put REMOTE_KAFKA_PASSWORD "${REMOTE_KAFKA_PASSWORD}"
-put REMOTE_KAFKA_SSL_TRUSTSTORE_PASSWORD "$(gen_secret)"   # opens the truststore task 090 makes from sync/cloud-ca.pem
+put REMOTE_KAFKA_SSL_TRUSTSTORE_PASSWORD "$(gen_secret)"   # opens the truststore task 090 makes from sync/hub-ca/<hub host>.pem
 proto="$(cloud_protocol)"
 case "$proto" in SASL_SSL|SASL_PLAINTEXT) ;; *) fail "REMOTE_KAFKA_SECURITY_PROTOCOL is '${proto}': SASL_SSL or SASL_PLAINTEXT" ;; esac
-[ "$proto" = SASL_PLAINTEXT ] || [ -s "${CLOUD_CA}" ] || fail "the hub link is SASL_SSL but ${CLOUD_CA#${REPO_DIR}/} (the hub's certificate) is missing"
-
-if [ "$proto" = SASL_SSL ] && [ "${DRY}" != 1 ] && [ "${CLOUD_CA}" != "${CLOUD_CA_KEPT}" ]; then
-  mkdir -p "$(dirname "${CLOUD_CA_KEPT}")"
-  cp "${CLOUD_CA}" "${CLOUD_CA_KEPT}.new" && mv "${CLOUD_CA_KEPT}.new" "${CLOUD_CA_KEPT}" || fail "could not keep the hub's certificate at ${CLOUD_CA_KEPT}"
-  ok "hub certificate kept at ${CLOUD_CA_KEPT#${REPO_DIR}/} for later tasks"
+if [ "$proto" = SASL_SSL ]; then
+  ca="$(hub_ca)"
+  [ -s "$ca" ] || fail "the hub link is SASL_SSL but ${ca#${REPO_DIR}/} (the CA certificate of $(hub_host)) is missing: add it to sync/hub-ca/"
+  ok "hub $(hub_host): CA ${ca#${REPO_DIR}/}"
 fi
 
 put REMOTE_KAFKA_SECURITY_PROTOCOL "$proto"
@@ -78,7 +77,7 @@ put OPENMRS_SINK_PASSWORD "$(gen_secret)"
 
 put ODOO_SINK_PASSWORD "$(gen_secret)"; put CLINLIMS_SINK_PASSWORD "$(gen_secret)"
 
-DERIVED_KEYS="${IDENTITY_KEYS} CLINIC_SLUG MRN_PREFIX LAN_NAME $(sed -nE 's/^([A-Za-z_][A-Za-z0-9_]*)=.*/\1/p' "${VERSIONS_FILE}" | tr '\n' ' ')"
+DERIVED_KEYS="${IDENTITY_KEYS} CLINIC_SLUG MRN_PREFIX LAN_NAME ODOO_DB_SERVER OPENELIS_DB_SERVER $(sed -nE 's/^([A-Za-z_][A-Za-z0-9_]*)=.*/\1/p' "${VERSIONS_FILE}" | tr '\n' ' ')"
 RETIRED_KEYS="KAFKA_TOPICS KAFKA_TOPIC_PATTERNS LOCAL_CLUSTER_ALIAS MM2_REMOTE_ALIAS PHONE_NUMBER COMPOSE_PROJECT_NAME LOCAL_DEBEZIUM_PASSWORD DEBEZIUM_DB_PASSWORD LOCAL_DEBEZIUM_USER DEBEZIUM_DB_USER DATABASE_NAME DATABASE_INCLUDE_LIST TABLE_INCLUDE_LIST LOCAL_MYSQL_PASSWORD RESIDUE SITE_NUMBER BHS_LOCATION_OFFSET MYSQL_SERVER_ID ODOO_DB_VOLUME_NAME ODOO_APP_VOLUME_NAME LOCAL_MYSQL_HOST LOCAL_MYSQL_PORT LOCAL_MYSQL_DATABASE LOCAL_MYSQL_USE_SSL LOCAL_MYSQL_USER BAHMNI_MYSQL_HOST"   # dropped from an older .env: setup-mirrormaker.sh derives them
 if [ -f "$E" ] && ! head -n 1 "$E" | grep -q '^# DRY-RUN RENDER'; then
   n=0

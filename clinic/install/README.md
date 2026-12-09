@@ -33,6 +33,23 @@ so a resume reads them back from there. The hub endpoint
 `REMOTE_KAFKA_SECURITY_PROTOCOL`) must be in `clinic/.env`. A `clinic/.env` whose
 `BHS_LOCATION` names another clinic stops the install.
 
+## Databases
+
+MySQL and Postgres run on the Mac itself, not in podman: Homebrew's
+`CLINIC_MYSQL_FORMULA` and `CLINIC_POSTGRES_FORMULA` (`sync/versions.env`), data in
+`clinic/db/`, one LaunchDaemon each (`com.bahmni.mysql`, `com.bahmni.postgres`) that
+starts them at boot without a login and again whenever they stop. Both listen on
+127.0.0.1; containers reach them as `host.containers.internal`. Task 010 installs,
+initialises and starts them (`hostdb.sh`). On a clinic that ran them in containers,
+task 010 removes the `bahmni-mysql` and `bahmni-postgres` containers (their volumes
+stay), task 050 copies each database from its volume (`OLD_MYSQL_VOLUME`,
+`OLD_POSTGRES_VOLUME` name other volumes), and task 090 clears the source
+connectors' stored positions, which belonged to the old servers.
+
+Clients: `clinic/scripts/db.sh` (`my_root`, `pg_su`), or
+`/opt/homebrew/opt/mysql@8.0/bin/mysql --socket=clinic/db/mysql.sock -uroot -p` and
+`/opt/homebrew/opt/postgresql@16/bin/psql -h clinic/db -U postgres`.
+
 ## Application image versions
 
 `sync/versions.env` holds the default version of every image. The application
@@ -80,7 +97,7 @@ refused before the stack starts.
 
 The hub link is SASL over TLS when `clinic/.env` says
 `REMOTE_KAFKA_SECURITY_PROTOCOL=SASL_SSL`: task 090 builds MirrorMaker's
-truststore from the hub's certificate in `sync/cloud-ca.pem`, and task 020 stops
+truststore from the hub's CA certificate in `sync/hub-ca/<hub host>.pem`, and task 020 stops
 if that file is missing. `SASL_PLAINTEXT` is for a hub that has no certificate;
 the password and every record then cross the network unencrypted.
 
@@ -184,9 +201,12 @@ new and changed files (the hub is the host in `REMOTE_KAFKA_BOOTSTRAP_SERVERS`),
 without deleting old versions or changing database rows. Review and commit the
 files. That is a transition: it goes once every node runs from the forms repo.
 The same script can fetch and compare a snapshot, or use `--apply` to also
-upsert the hub's `form` and `form_resource` rows, replacing clinic values at
-matching IDs. If a hub UUID is already assigned to a different clinic ID,
-`--apply` stops for reference reconciliation instead of moving it.
+upsert the hub's `form`, `form_resource` and `person_attribute_type` rows,
+replacing clinic values at matching IDs. The last table defines registration
+attributes such as “Primary Number”; patient-specific `person_attribute` values
+remain clinic data. If a hub UUID or attribute name is already assigned to a
+different clinic ID, `--apply` stops for reference reconciliation instead of
+moving it.
 
 `clinic/forms` only moves forward. A checkout with local edits, with commits the
 forms repo lacks, or cloned from another URL is refused. To start again from
@@ -436,13 +456,12 @@ machine is never resized automatically, only warned about.
 ## After a power cut
 
 Every service carries a restart policy, so the container runtime brings the
-stack back when the machine boots. Two settings are manual, once per machine:
+stack back when the machine boots.
 
 - **PC:** in the firmware setup, set the machine to power on when AC power
-  returns.
-- **Mac:** turn on automatic login for the clinic user (System Settings >
-  Users & Groups). FileVault must be off. The installer sets power-on after a
-  power failure itself and warns about the other two.
+  returns (manual, once per machine).
+- **Mac:** the installer sets power-on after a power failure. The stack and
+  the databases start from LaunchDaemons at boot, without a login.
 
 A node installed before the restart policies were added picks them up when
 its containers are recreated, once, in `clinic/`:

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Compare table row counts and content checksums.
-# Usage: clinic/scripts/master-checksum.sh [--reseed] [--container NAME] [--database DB]
+# Usage: clinic/scripts/master-checksum.sh [--reseed] [--database DB]
 # Read-only; output is tab-separated and sorted by table.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -9,11 +9,10 @@ REPO_DIR="${REPO_DIR:-$(cd "${HERE}/../.." && pwd)}"; export REPO_DIR
 # shellcheck disable=SC1091
 . "${HERE}/../install/lib.sh"
 usage(){ sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
-RESEED=0; MY=""; DB=openmrs
+RESEED=0; MY="this Mac's MySQL"; DB=openmrs
 while [ $# -gt 0 ]; do
   case "$1" in
     --reseed) RESEED=1; shift ;;
-    --container) MY="${2:?--container needs a name}"; shift 2 ;;
     --database) DB="${2:?--database needs a name}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; fail "unknown argument: $1" ;;
@@ -38,14 +37,7 @@ for e in $excl; do
   printf '%s' "$e" | grep -qE '^[a-z_][a-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$' || fail "${X}: '${e}' is not <table>.<column>"
 done
 
-if [ -z "$MY" ]; then
-  E="${CLINIC_DIR}/.env"
-  [ -f "$E" ] || fail "no ${E}: name the MySQL container with --container"
-  COMPOSE_PROJECT_NAME=bahmni   # name: in docker-compose.yml
-  MY="${COMPOSE_PROJECT_NAME}-bahmni-mysql-1"
-fi
-[ -n "${CT:-}" ] || setup_compose
-mysql_ro(){ ct exec -i "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N -B'; }
+mysql_ro(){ my_root -N -B; }
 
 inlist="$(printf '%s\n' "$tables" | sed "s/.*/'&'/" | paste -sd, -)"
 cols="$(printf "SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='%s' AND TABLE_NAME IN (%s) ORDER BY TABLE_NAME, COLUMN_NAME;\n" "$DB" "$inlist" | mysql_ro)" \

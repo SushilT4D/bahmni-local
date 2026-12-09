@@ -5,6 +5,8 @@ odoo-db-dump/
 dumps/
 data/
 logs/
+# the clinic's MySQL and Postgres data directories (clinic/install/hostdb.sh)
+clinic/db/
 certs/
 
 *.tgz

@@ -1,0 +1,37 @@
+FROM tomcat:8.5-jdk8-corretto
+
+RUN yum -y update && yum clean all && rm -rf /usr/local/tomcat/webapps/*
+
+ARG TARGETARCH
+ARG TINI_VERSION=v0.19.0
+ARG TINI_URL=https://github.com/krallin/tini/releases/download/${TINI_VERSION}/tini
+ARG TINI_SHA=93dcc18adc78c65a028a84799ecf8ad40c936fdfc5f2a57b1acda5a8117fa82c
+ARG TINI_SHA_ARM64=07952557df20bfd2a95f9bef198b445e006171969499a1d361bd9e6f8e5e0e81
+
+RUN if [ "$TARGETARCH" = "arm64" ] ; then TINI_URL="${TINI_URL}-arm64" TINI_SHA=${TINI_SHA_ARM64} ; fi \
+    && curl -fsSL -o /usr/bin/tini ${TINI_URL} \
+    && echo "${TINI_SHA}  /usr/bin/tini" | sha256sum -c \
+    && chmod g+rx /usr/bin/tini
+
+RUN sed -i '/Connector port="8080"/a URIEncoding="UTF-8" relaxedPathChars="[]|" relaxedQueryChars="[]|{}^&#x5c;&#x60;&quot;&lt;&gt;"' \
+      /usr/local/tomcat/conf/server.xml \
+    && chmod -R g+rx /usr/local/tomcat \
+    && touch /usr/local/tomcat/bin/setenv.sh && chmod g+w /usr/local/tomcat/bin/setenv.sh \
+    && chmod -R g+w /usr/local/tomcat/webapps /usr/local/tomcat/logs /usr/local/tomcat/work /usr/local/tomcat/temp
+
+RUN mkdir -p /openmrs/data/modules \
+    && mkdir -p /openmrs/data/owa \
+    && mkdir -p /openmrs/data/configuration \
+    && mkdir -p /openmrs/data/configuration_checksums \
+    && mkdir -p /openmrs/distribution/openmrs_core \
+    && chmod -R g+rw /openmrs
+
+COPY wait-for-it.sh startup-init.sh startup.sh /openmrs/
+RUN chmod g+x /openmrs/wait-for-it.sh && chmod g+x /openmrs/startup-init.sh && chmod g+x /openmrs/startup.sh
+
+WORKDIR /openmrs
+COPY LICENSE LICENSE
+EXPOSE 8080
+USER 1001
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["/openmrs/startup.sh"]

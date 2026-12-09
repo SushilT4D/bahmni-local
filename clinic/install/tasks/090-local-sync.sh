@@ -22,6 +22,30 @@ fi
 plugins="$(curl -s localhost:8083/connector-plugins | jq -r '.[].class' | grep -cE 'MySqlConnector|PostgresConnector|JdbcSinkConnector')"
 [ "$plugins" = 3 ] && ok "connect plugins: MySql, Postgres, JdbcSink" || fail "connect plugins missing (${plugins}/3) -- are the jars mounted as files?"
 
+# offsets-reset:begin
+# After task 050 moved the databases out of podman, the source connectors' stored positions (binlog file and
+# position, Postgres LSNs) belong to the old servers: read against the new ones they skip or misread changes.
+# Each source is stopped, its offsets deleted (and the MySQL schema history with them), and resumed: snapshot
+# mode no_data starts it at the new server's current position.
+if [ "$(stamp_get SOURCE_OFFSETS_RESET)" = pending ]; then
+  for src in mysql-source-connector odoo-source-connector clinlims-source-connector; do
+    [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "localhost:8083/connectors/${src}")" = 200 ] || { skip "${src} not registered: nothing to reset"; continue; }
+    curl -sf -o /dev/null --max-time 10 -X PUT "localhost:8083/connectors/${src}/stop" || fail "could not stop ${src}"
+    st=""; for i in $(seq 1 24); do st="$(curl -s --max-time 10 "localhost:8083/connectors/${src}/status" | jq -r '.connector.state' 2>/dev/null || true)"; [ "$st" = STOPPED ] && break; sleep 5; done
+    [ "$st" = STOPPED ] || fail "${src} did not stop within 2 min (state ${st:-unknown})"
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 -X DELETE "localhost:8083/connectors/${src}/offsets")"
+    [ "$code" = 200 ] || fail "Kafka Connect would not delete ${src}'s offsets (HTTP ${code}); ${src} is left stopped"
+    if [ "$src" = mysql-source-connector ]; then
+      ct exec kafka kafka-topics --bootstrap-server kafka:29092 --delete --if-exists --topic "schema-changes.${MYSQL_SERVER_NAME}" >/dev/null 2>&1 \
+        || fail "could not delete schema-changes.${MYSQL_SERVER_NAME}; ${src} is left stopped"
+    fi
+    curl -sf -o /dev/null --max-time 10 -X PUT "localhost:8083/connectors/${src}/resume" || fail "could not resume ${src}"
+    ok "${src}: offsets from the old database server deleted; it starts at the current position of this Mac's server"
+  done
+  stamp_put SOURCE_OFFSETS_RESET "done"
+fi
+
+# offsets-reset:end
 SEED_MANIFEST="${STATE_FILE}" bash scripts/generate-connectors.sh >/dev/null \
   || fail "the connector configs could not be generated (reason above)"
 bash scripts/register-connectors.sh mysql-source-connector >/dev/null
@@ -38,7 +62,7 @@ bash scripts/register-connectors.sh odoo-source-connector clinlims-source-connec
 ok "OpenELIS down sink registered: keeps the hub's lab test catalogue and lab accounts, and the result, analysis and sample rows routed to this clinic (residue ${BHS_SITE_NUMBER})"
 
 info "adding the Postgres slot heartbeats; the two sources restart (about 30 s)"
-bash scripts/apply-slot-heartbeat.sh "${CT}" "${COMPOSE_PROJECT_NAME}-bahmni-postgres-1" postgres odoo-source-connector clinlims-source-connector >/dev/null
+bash scripts/apply-slot-heartbeat.sh odoo-source-connector clinlims-source-connector >/dev/null
 info "registering the MySQL down sink (about 15 s)"
 bash scripts/register-connectors.sh 'mysql-local-sink-*' >/dev/null
 
@@ -93,7 +117,7 @@ twin_state(){ # FIRST SECOND -> alive | quiet | unknown
 
 # twin-guard:end
 TS="${CLINIC_DIR}/certs/kafka/kafka.truststore.p12"
-if cloud_tls; then cloud_truststore "$TS" "${MM2_IMAGE}"; ok "hub link $(cloud_protocol): truststore made from ${CLOUD_CA#${REPO_DIR}/}"
+if cloud_tls; then cloud_truststore "$TS" "${MM2_IMAGE}"; ok "hub link $(cloud_protocol): truststore made from $(hub_ca | sed "s#^${REPO_DIR}/##")"
 else warn "hub link $(cloud_protocol): no TLS, so the hub password and every record cross the network unencrypted"; fi
 bash scripts/setup-mirrormaker.sh >/dev/null
 grep -qE "^clusters *= *${BHS_LOCATION}, *cloud" config/mirrormaker/mm2.properties && ok "mm2.properties: clusters = ${BHS_LOCATION}, cloud" || fail "mm2.properties does not carry this node's alias"
