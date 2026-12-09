@@ -50,7 +50,15 @@ pg(){ ct exec -i -e PGPASSWORD "$PGC" psql -X -q -v ON_ERROR_STOP=1 -U "$PG_USER
 # The feed's bookmark must exist (the job reads from it); the feed URI must match what odoo-connect uses.
 [ "$(pg -c "SELECT count(*) FROM markers WHERE feed_uri='${FEED}'")" = 1 ] || fail "no odoo-connect bookmark for ${FEED}"
 
-WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+# One loader at a time (it also runs at login as a LaunchAgent, see install task 096).
+LOCK="${HOME}/.load-patients-to-odoo.lock"
+if ! mkdir "$LOCK" 2>/dev/null; then
+  other="$(cat "$LOCK/pid" 2>/dev/null || true)"
+  if [ -n "$other" ] && kill -0 "$other" 2>/dev/null; then ok "another loader is running (pid ${other}); nothing to do"; exit 0; fi
+  rm -rf "$LOCK"; mkdir "$LOCK" || fail "cannot take ${LOCK}"
+fi
+echo $$ > "$LOCK/pid"
+WORK="$(mktemp -d)"; trap 'rm -rf "$WORK" "$LOCK"' EXIT
 
 begin_task "Finding ${PREFIX} patients missing in Odoo"
 # This clinic's patients with their latest patient-feed event: uuid, event uuid, event content.
