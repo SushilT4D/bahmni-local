@@ -50,7 +50,7 @@ pg(){ ct exec -i -e PGPASSWORD "$PGC" psql -X -q -v ON_ERROR_STOP=1 -U "$PG_USER
 # The feed's bookmark must exist (the job reads from it); the feed URI must match what odoo-connect uses.
 [ "$(pg -c "SELECT count(*) FROM markers WHERE feed_uri='${FEED}'")" = 1 ] || fail "no odoo-connect bookmark for ${FEED}"
 
-# One loader at a time (it also runs at login as a LaunchAgent, see install task 096).
+# One loader at a time (install task 096 runs it too).
 LOCK="${HOME}/.load-patients-to-odoo.lock"
 if ! mkdir "$LOCK" 2>/dev/null; then
   other="$(cat "$LOCK/pid" 2>/dev/null || true)"

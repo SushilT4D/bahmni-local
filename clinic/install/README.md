@@ -38,11 +38,9 @@ so a resume reads them back from there. The hub endpoint
 Task 095 installs bahmni-monitoring, a separate git project checked out at
 `~/bahmni-monitoring` (`MONITORING_DIR` overrides): the staff status page,
 checks every minute with automatic repairs of known power-cut failures, and
-local database backups. Task 096 installs the LaunchAgent
-`org.bahmni.load-patients-to-odoo`, which makes every patient of this clinic
-(MRN prefix) an Odoo customer through odoo-connect. It resumes after a power cut,
-runs again at every login and exits when nothing is missing (log
-`~/Library/Logs/load-patients-to-odoo.log`).
+local database backups. Task 096 runs `scripts/load-patients-to-odoo.sh`, which
+makes every patient of this clinic (MRN prefix) an Odoo customer through
+odoo-connect (about 10 a minute), then checks that none is missing.
 
 ## Application image versions
 
