@@ -27,8 +27,15 @@ for t in ${SEED_COUNTER_TABLES}; do
   [ -n "$fl" ] || fail "no ${t} floor is recorded on this machine, so its id counter cannot be set above the hub's rows. Rerun the databases step (install.sh ... --from 050) or call the operator."
 
   # floor-residue:begin
-  v="$(seed_floor_residue_verdict "$t" "$fl" "$(seed_floor_residue_sql "$t" "$fl" | mysql_root 2>/dev/null | tail -1 || true)")" || fail "$v"
-  ok "${v#ok }"
+  # Only a counter still at or below the floor is the seed's own: once this step has lifted it, the rows above the
+  # floor on this clinic's residue are the ones this clinic wrote, and a re-run must not refuse them.
+  ai="$(sc_ai "$t")"
+  if [ -n "$ai" ] && [ "$ai" -gt "$fl" ] 2>/dev/null; then
+    skip "${t}: counter ${ai} already above the floor ${fl}; the rows there on residue ${BHS_SITE_NUMBER} are this clinic's own"
+  else
+    v="$(seed_floor_residue_verdict "$t" "$fl" "$(seed_floor_residue_sql "$t" "$fl" | mysql_root 2>/dev/null | tail -1 || true)")" || fail "$v"
+    ok "${v#ok }"
+  fi
 
   # floor-residue:end
   plan="$(seed_counter_plan "$t" "$(sc_ai "$t")" "$fl" "${BHS_SITE_NUMBER}")" || fail "$plan"
