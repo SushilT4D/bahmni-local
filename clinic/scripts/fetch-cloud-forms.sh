@@ -11,7 +11,7 @@ Usage: clinic/scripts/fetch-cloud-forms.sh [--pull | --apply] [--key FILE] [--ou
                   generate English translations for forms that have none; do not change database rows
   --apply         copy missing or changed form files into the clinic's forms folder (never deletes),
                   write English translations for forms that have none,
-                  then upsert the cloud's form and form_resource rows into the clinic database
+                  then upsert the cloud's form and form_resource rows (cloud values win at matching IDs)
   --key FILE      ssh identity for ubuntu@<REMOTE_KAFKA_BOOTSTRAP_SERVERS host>
   --out DIR       where to save the fetch (default clinic/cloud-forms/<timestamp>)
   --openmrs NAME  cloud OpenMRS container, when the name search picks the wrong one
@@ -159,9 +159,6 @@ if [ "$APPLY" = 0 ]; then
   log "fetched into ${OUT}; nothing was changed on the cloud or this clinic (--apply copies the files)"
   exit 0
 fi
-copy_form_files "$OUT/clinical_forms" "$LOCAL_FORMS" 1
-ok "files applied to ${LOCAL_FORMS}: ${COPY_ADDED} added, ${COPY_CHANGED} updated"
-python3 "${HERE}/generate-form-translations.py" --forms-dir "$LOCAL_FORMS" || fail "could not generate the missing translations in ${LOCAL_FORMS}/translations"
 
 local_mysql(){ ct exec -i "$MY" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N -B --default-character-set=utf8mb4 openmrs'; }
 stage(){
@@ -174,15 +171,19 @@ FC="$(cols form)"; RC="$(cols form_resource)"
 [ -n "$FC" ] && [ -n "$RC" ] || fail "could not read the form and form_resource columns from ${MY}"
 upd(){ printf '%s' "$1" | tr ',' '\n' | sed 's/.*/&=VALUES(&)/' | paste -sd, -; }
 
+# Cloud rows replace clinic rows at matching IDs; moving a hub UUID to a new clinic ID needs reference reconciliation.
 clash="$( { stage; cat <<SQL
-select 'form', c.form_id, c.uuid, l.form_id, l.uuid from cf_form c join form l on l.form_id = c.form_id and l.uuid <> c.uuid;
 select 'form', c.form_id, c.uuid, l.form_id, l.uuid from cf_form c join form l on l.uuid = c.uuid and l.form_id <> c.form_id;
-select 'form_resource', c.form_resource_id, c.uuid, l.form_resource_id, l.uuid from cf_form_resource c join form_resource l on l.form_resource_id = c.form_resource_id and l.uuid <> c.uuid;
 select 'form_resource', c.form_resource_id, c.uuid, l.form_resource_id, l.uuid from cf_form_resource c join form_resource l on l.uuid = c.uuid and l.form_resource_id <> c.form_resource_id;
 SQL
 } | local_mysql)" || fail "could not stage the cloud form rows in ${MY}"
-[ -z "$clash" ] || fail "clinic form rows clash with the cloud's (table, cloud id, cloud uuid, clinic id, clinic uuid); nothing applied to the database:
+[ -z "$clash" ] || fail "a cloud UUID exists at a different clinic ID (table, cloud id, cloud uuid, clinic id, clinic uuid); this needs reference reconciliation before applying:
 ${clash}"
+
+log "the cloud is authoritative; rows at matching IDs will be replaced with cloud values"
+copy_form_files "$OUT/clinical_forms" "$LOCAL_FORMS" 1
+ok "files applied to ${LOCAL_FORMS}: ${COPY_ADDED} added, ${COPY_CHANGED} updated"
+python3 "${HERE}/generate-form-translations.py" --forms-dir "$LOCAL_FORMS" || fail "could not generate the missing translations in ${LOCAL_FORMS}/translations"
 
 counts="$( { stage; cat <<SQL
 START TRANSACTION;
