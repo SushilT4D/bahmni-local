@@ -1,6 +1,6 @@
 # clinic/install — install a clinic machine on the hub's data
 
-One run, on a fresh Apple Silicon Mac running rootless podman, with the seed
+One run, on a fresh Apple Silicon Mac with the seed
 folder the operator took from the hub:
 
     clinic/install/install.sh --clinics                                          # who is registered
@@ -440,9 +440,11 @@ the requests.
 
 ## macOS (Apple Silicon)
 
-The runtime is rootless **podman**, driven through `docker-compose` over
-`DOCKER_HOST` (never `podman-compose`) -- see `host-macos.sh` for Homebrew,
-the podman machine and the LaunchAgent that starts it, and the containers, at login.
+The runtime is a rootful **podman** machine, driven with `podman` and
+`podman-compose`; nothing uses the Docker API socket, so podman's
+`podman-mac-helper` is not needed. `host-macos.sh` installs Homebrew and the
+podman machine, and LaunchDaemon `com.bahmni.podman` starts the machine and the
+containers at boot, without a login.
 
 IPLIT's `OPENMRS_IMAGE_NAME` is `linux/amd64`-only. On an arm64 host, task 040
 does not pull it -- it runs `openmrs/build.sh`, which extracts
@@ -456,18 +458,15 @@ Tomcat+WAR start in 2.3 s native vs 26 s under QEMU emulation (~11x); an
 emulated image took 51 minutes with modules loading. Every
 x86 clinic is untouched by this: `OPENMRS_RUN_IMAGE` is never set there.
 
-`bahmni/odoo-16` and `bahmni/atomfeed-console` have no arm64 build and run
-emulated regardless -- preflight names both on an arm64 host. Odoo 10 ran
-this way on Ghated for three weeks: usable, not fast.
+Odoo is rebuilt the same way: `odoo/build.sh` puts IPLIT's Odoo 16 modules on
+the native arm64 `ODOO_BASE_IMAGE` and tags `ODOO_LOCAL_IMAGE`. Only
+`bahmni/atomfeed-console` (an optional profile) has no arm64 build and runs
+emulated.
 
-The podman machine's memory is sized from host RAM, not a fixed 12 GiB: 55%
-of host RAM, rounded down to a multiple of 1024 MiB and capped at 12288,
-refused below a 10 GiB floor (host-macos.sh's `podman_machine_size`;
-preflight's own `macos-facts` block enforces the same floor, plus a warning
-above 55%, on every later run). The 55% ceiling is Rawach's own 18 GB Mac's
-rule: a 15 GB (83%) VM there made macOS swap fill the disk, and the
-Virtualization framework killed it four times in one day. An existing
-machine is never resized automatically, only warned about.
+Every clinic's podman machine is the same size (`MACHINE_CPUS`, `MACHINE_MIB`,
+`MACHINE_DISK_GB` in `lib.sh`): 5 CPUs, 8192 MiB, 100 GiB, rootful. It holds
+the containers only, since MySQL and Postgres run on the Mac. Preflight reports
+a machine of another size, and task 010 resizes it (the disk only grows).
 
 ## After a power cut
 
@@ -481,9 +480,9 @@ stack back when the machine boots.
 
 A node installed before the restart policies were added picks them up when
 its containers are recreated, once, in `clinic/`:
-`docker-compose --profile local --profile debezium --profile openelis up -d`,
-with `DOCKER_HOST` set to the podman machine's socket. Without the profiles the
-command recreates nothing, since every service is in one. Run
+`podman-compose --profile local --profile debezium --profile openelis up -d`.
+Without the profiles the command recreates nothing, since every service is in
+one. Run
 `clinic/scripts/recreate-openmrs.sh --check` first: it runs the checks the
 installer runs before OpenMRS starts.
 
