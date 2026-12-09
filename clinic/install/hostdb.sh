@@ -164,20 +164,30 @@ hostdb_restart(){ # mysql|postgres : the daemon's process is the clinic user's; 
   hostdb_wait "$1" 300
 }
 
-hostdb_old_stack(){ # -> "NAME SERVICE" for each container this install replaces: the old database containers, and every
+hostdb_old_stack(){ # -> "NAME SERVICE" for each container this install replaces: the old database containers, every
+  # container that depends on them, directly or not (podman removes no container another depends on), and every
   # container of this clinic under another compose project (an older install named it bahmni-<slug>)
-  local c proj svc dir here
+  local here c
   here="$(printf '%s' "${CLINIC_DIR}" | tr 'A-Z' 'a-z')"
   for c in $(ct ps -a --filter label=com.docker.compose.project --format '{{.Names}}' 2>/dev/null); do
-    IFS='|' read -r proj svc dir <<EOF
-$(ct inspect --format '{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.service"}}|{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$c" 2>/dev/null)
-EOF
-    [ "$(printf '%s' "$dir" | tr 'A-Z' 'a-z')" = "$here" ] || continue
-    case "$svc" in bahmni-mysql|bahmni-postgres) ;; *) [ "$proj" != "${COMPOSE_PROJECT_NAME}" ] || continue ;; esac
-    printf '%s %s\n' "$c" "$svc"
-  done
+    ct inspect --format "${c}"'|{{.ID}}|{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.service"}}|{{index .Config.Labels "com.docker.compose.project.working_dir"}}|{{.Dependencies}}' "$c" 2>/dev/null || true
+  done | awk -F'|' -v here="$here" -v proj="${COMPOSE_PROJECT_NAME}" '
+    tolower($5) == here {
+      n++; name[n] = $1; id[n] = $2; svc[n] = $4; deps[n] = $6
+      if ($4 == "bahmni-mysql" || $4 == "bahmni-postgres" || $3 != proj) sel[$2] = 1
+    }
+    END {
+      do {
+        added = 0
+        for (i = 1; i <= n; i++) {
+          if (id[i] in sel) continue
+          for (s in sel) if (index(deps[i], s)) { hit = id[i]; break }
+          if (hit != "") { sel[hit] = 1; added = 1; hit = "" }
+        }
+      } while (added)
+      for (i = 1; i <= n; i++) if (id[i] in sel) print name[i], svc[i]
+    }'
 }
-
 hostdb_old_stack_remove(){ # : the applications stop first, then the sources read the last changes, then the rest stops
   local list apps rest c svc
   list="$(hostdb_old_stack)"
@@ -197,7 +207,7 @@ EOF
     fi
   fi
   [ -z "$rest" ] || { info "stopping the old stack's databases and Kafka:${rest}"; ct stop -t 120 $rest >/dev/null 2>&1 || true; }
-  ct rm $apps $rest >/dev/null || fail "could not remove the old containers:${apps}${rest}"
+  ct rm --depend $apps $rest >/dev/null || fail "could not remove the old containers:${apps}${rest}"
   ok "old containers removed (volumes kept; task 050 copies the databases to this Mac's servers, task 080 starts the stack)"
 }
 
