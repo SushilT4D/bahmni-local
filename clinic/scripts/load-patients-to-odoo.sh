@@ -17,6 +17,12 @@
 #   scripts/load-patients-to-odoo.sh             load all missing patients
 #   LIMIT=20 scripts/load-patients-to-odoo.sh    load at most 20 (a trial)
 #   DRY=1 scripts/load-patients-to-odoo.sh       only count what would be loaded
+#   FAST=0 scripts/load-patients-to-odoo.sh      do not speed up odoo-connect (see below)
+#
+# Speed: odoo-connect retries failed patient events 5 at a time every 30 s (hard-coded), about 10 patients a
+# minute. With FAST=1 (the default) the loader sets that job to every 2 s (about 150 a minute) in the running
+# odoo-connect container for the duration of the load, and puts the original back when it ends, also on failure.
+# The original is kept in the container as jobs-context.xml.orig; recreating the container also restores it.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLINIC_DIR="${CLINIC_DIR:-$(cd "${HERE}/.." && pwd)}"; export CLINIC_DIR
@@ -31,7 +37,7 @@ OMRS_DB="$(env_get "$E" OPENMRS_DB_NAME)"; OMRS_DB="${OMRS_DB:-openmrs}"
 ODOO_DB="$(env_get "$E" ODOO_DB_NAME)"; ODOO_DB="${ODOO_DB:-odoo}"
 PG_USER="$(env_get "$E" POSTGRES_SUPERUSER)"; PG_USER="${PG_USER:-postgres}"
 PGPASSWORD="$(env_get "$E" POSTGRES_SUPERUSER_PASSWORD)"; export PGPASSWORD
-BATCH="${BATCH:-200}"; LIMIT="${LIMIT:-0}"; DRY="${DRY:-0}"; INTERVAL="${INTERVAL:-15}"
+BATCH="${BATCH:-200}"; LIMIT="${LIMIT:-0}"; DRY="${DRY:-0}"; INTERVAL="${INTERVAL:-15}"; FAST="${FAST:-1}"
 (( BATCH > 0 && BATCH <= 500 )) || fail "BATCH must be 1-500 (odoo-connect stops a feed at 1000 failed events)"
 
 [ -n "${CT:-}" ] || setup_compose
@@ -58,7 +64,39 @@ if ! mkdir "$LOCK" 2>/dev/null; then
   rm -rf "$LOCK"; mkdir "$LOCK" || fail "cannot take ${LOCK}"
 fi
 echo $$ > "$LOCK/pid"
-WORK="$(mktemp -d)"; trap 'rm -rf "$WORK" "$LOCK"' EXIT
+WORK="$(mktemp -d)"; SPED_UP=0
+# odoo-connect's job schedule (Spring), and the one trigger the loader changes.
+JOBS_XML="WEB-INF/classes/jobs-context.xml"; TRIGGER="customerFeedfailedJobTrigger"; FAST_CRON="0/2 * * * * ?"
+jobs_xml(){ printf '%s/%s' "$(ct exec "$OC" sh -c 'printf %s "$WAR_DIRECTORY"')" "$JOBS_XML"; }
+trigger_cron(){ # FILE -> the cronExpression of ${TRIGGER} in it
+  ct exec "$OC" cat "$1" | awk -v t="$TRIGGER" '
+      index($0, "id=\"" t "\"") { in_t = 1 }
+      in_t && /cronExpression/ { match($0, /value="[^"]*"/); print substr($0, RSTART + 7, RLENGTH - 8); exit }'
+}
+speed_up(){ # every 2 s instead of every 30 s; keeps the original once as .orig
+  local f; f="$(jobs_xml)"
+  ct exec "$OC" sh -c "test -f '$f.orig' || cp -p '$f' '$f.orig'" || { warn "cannot back up ${f}; loading at normal speed"; return 0; }
+  # Edit on the host: only the cronExpression inside the ${TRIGGER} bean changes.
+  ct exec "$OC" cat "$f.orig" | awk -v t="$TRIGGER" -v c="$FAST_CRON" '
+      index($0, "id=\"" t "\"") { in_t = 1 }
+      in_t && /cronExpression/ { sub(/value="[^"]*"/, "value=\"" c "\""); in_t = 0 }
+      { print }' | ct exec -i "$OC" sh -c "cat > '$f.new' && mv '$f.new' '$f'"
+  if [ "$(trigger_cron "$f")" = "$FAST_CRON" ]; then
+    SPED_UP=1; ct restart "$OC" >/dev/null; ok "odoo-connect sped up for the load (patient retries every 2 s; restored at the end)"
+  else
+    ct exec "$OC" sh -c "cp -p '$f.orig' '$f'"; warn "could not change ${TRIGGER} in ${f}; loading at normal speed"
+  fi
+}
+restore_speed(){
+  [ "$SPED_UP" = 1 ] || return 0
+  local f; f="$(jobs_xml)"
+  ct exec "$OC" sh -c "cp -p '$f.orig' '$f'" && ct restart "$OC" >/dev/null \
+    && ok "odoo-connect back to its normal schedule" \
+    || warn "could not restore odoo-connect's schedule: copy ${f}.orig over ${f} in ${OC} and restart it"
+  SPED_UP=0
+}
+trap 'restore_speed; rm -rf "$WORK" "$LOCK"' EXIT
+trap 'exit 130' INT TERM
 
 begin_task "Finding ${PREFIX} patients missing in Odoo"
 # This clinic's patients with their latest patient-feed event: uuid, event uuid, event content.
@@ -98,6 +136,7 @@ if [ "$LIMIT" -gt 0 ] && [ "$missing" -gt "$LIMIT" ]; then head -n "$LIMIT" "$WO
 [ "$DRY" = 1 ] && { ok "dry run: nothing queued"; exit 0; }
 [ "$missing" = 0 ] && { ok "nothing to load"; exit 0; }
 
+[ "$FAST" = 1 ] && speed_up
 begin_task "Queueing patients for odoo-connect (at most ${BATCH} at a time)"
 pending(){ pg -c "SELECT count(*) FROM failed_events WHERE feed_uri='${FEED}' AND error_message LIKE '${TAG}%' AND retries < 5"; }
 customers(){ pg -c "SELECT count(*) FROM res_partner WHERE ref LIKE '${PREFIX}%'"; }

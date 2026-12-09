@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Makes sure this clinic's patients are Odoo customers. Without that, a bill for a patient registered before
 # Odoo's patient feed was parked fails ("Patient Id not found in Odoo") and odoo-connect cannot retry it.
-# Runs scripts/load-patients-to-odoo.sh (queues the missing ones for odoo-connect and waits until they are
-# created; odoo-connect makes about 10 a minute), then checks that none is missing.
+# Runs scripts/load-patients-to-odoo.sh (queues the missing ones for odoo-connect, speeds odoo-connect's patient
+# retries up from every 30 s to every 2 s for the load, about 150 patients a minute, waits until they are created
+# and puts odoo-connect back), then checks that none is missing.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 begin_task "96 · clinic patients in Odoo"

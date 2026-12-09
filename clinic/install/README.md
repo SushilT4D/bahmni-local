@@ -40,7 +40,9 @@ Task 095 installs bahmni-monitoring, a separate git project checked out at
 checks every minute with automatic repairs of known power-cut failures, and
 local database backups. Task 096 runs `scripts/load-patients-to-odoo.sh`, which
 makes every patient of this clinic (MRN prefix) an Odoo customer through
-odoo-connect (about 10 a minute), then checks that none is missing.
+odoo-connect, then checks that none is missing. For the load it speeds odoo-connect's
+patient retries up from every 30 s to every 2 s (about 150 patients a minute) and
+puts the original schedule back when it ends, also on failure.
 
 ## Application image versions
 
