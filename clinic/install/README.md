@@ -50,6 +50,17 @@ Clients: `clinic/scripts/db.sh` (`my_root`, `pg_su`), or
 `/opt/homebrew/opt/mysql@8.0/bin/mysql --socket=clinic/db/mysql.sock -uroot -p` and
 `/opt/homebrew/opt/postgresql@16/bin/psql -h clinic/db -U postgres`.
 
+## Monitoring and Odoo patients
+
+Task 095 installs bahmni-monitoring, a separate git project checked out at
+`~/bahmni-monitoring` (`MONITORING_DIR` overrides): the staff status page,
+checks every minute with automatic repairs of known power-cut failures, and
+local database backups. Task 096 runs `scripts/load-patients-to-odoo.sh`, which
+makes every patient of this clinic (MRN prefix) an Odoo customer through
+odoo-connect, then checks that none is missing. For the load it speeds odoo-connect's
+patient retries up from every 30 s to every 2 s (about 150 patients a minute) and
+puts the original schedule back when it ends, also on failure.
+
 ## Application image versions
 
 `sync/versions.env` holds the default version of every image. The application
