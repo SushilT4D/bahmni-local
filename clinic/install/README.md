@@ -195,7 +195,9 @@ new and changed files (the hub is the host in `REMOTE_KAFKA_BOOTSTRAP_SERVERS`),
 without deleting old versions or changing database rows. Review and commit the
 files. That is a transition: it goes once every node runs from the forms repo.
 The same script can fetch and compare a snapshot, or use `--apply` to also
-upsert the hub's `form` and `form_resource` rows.
+upsert the hub's `form` and `form_resource` rows, replacing clinic values at
+matching IDs. If a hub UUID is already assigned to a different clinic ID,
+`--apply` stops for reference reconciliation instead of moving it.
 
 `clinic/forms` only moves forward. A checkout with local edits, with commits the
 forms repo lacks, or cloned from another URL is refused. To start again from
