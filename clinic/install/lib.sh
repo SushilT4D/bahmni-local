@@ -75,8 +75,9 @@ case "$-" in *e*) [ "${BASH_VERSINFO[0]}" -ge 4 ] && { set -E; trap _on_err ERR;
 # Stack name, as name: in docker-compose.yml.
 COMPOSE_PROJECT_NAME=bahmni; export COMPOSE_PROJECT_NAME
 
-# Every clinic's podman machine.
-MACHINE_CPUS=5; MACHINE_MIB=11000; MACHINE_DISK_GB=100; MACHINE_SWAP_GB=4
+# Every clinic's podman machine: the containers alone (MySQL and Postgres run on the Mac), about 5.5 GB in use
+# under their *_MEM_LIMIT ceilings of about 9.5 GB.
+MACHINE_CPUS=5; MACHINE_MIB=8192; MACHINE_DISK_GB=100; MACHINE_SWAP_GB=4
 
 # The address staff open Bahmni at (and odoo.<it> for Odoo), on every clinic.
 LAN_NAME=bahmni.clinic; export LAN_NAME
@@ -328,11 +329,13 @@ node_mem_mb(){ # memory the Mac keeps outside the podman machine, in MB; NODE_ME
   printf '%s\n' "$(( host > vm ? host - vm : 0 ))"
 }
 
-mysql_pool_mb(){ # MEM_MB -> buffer pool MB: a third, 128 MB steps, 512..4096 (macOS and Postgres share the rest)
-  local mem="${1:-0}" mb
+mysql_pool_mb(){ # MEM_MB [CAP_MB] -> buffer pool MB: a third, 128 MB steps, 512..CAP (default 1024)
+  # A clinic's few users touch a few hundred MB of OpenMRS (patients, names, concepts, recent obs); pages the
+  # pool misses still come from macOS's file cache. Bulk loads pass a larger cap for their duration.
+  local mem="${1:-0}" cap="${2:-1024}" mb
   case "$mem" in ''|*[!0-9]*) mem=0 ;; esac
   mb=$(( mem / 3 / 128 * 128 ))
-  [ "$mb" -gt 4096 ] && mb=4096
+  [ "$mb" -gt "$cap" ] && mb="$cap"
   [ "$mb" -lt 512 ] && mb=512
   printf '%s\n' "$mb"
 }

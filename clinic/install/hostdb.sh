@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # The clinic's MySQL and Postgres on the Mac itself: Homebrew formulas (sync/versions.env), data under clinic/db,
-# one LaunchDaemon each (started at boot without a login, run as the clinic's user, restarted when they exit).
+# one LaunchDaemon each (started at boot without a login, run as the clinic's user, restarted when they exit),
+# and LaunchDaemon com.bahmni.backup, which runs scripts/backup-databases.sh at boot and hourly.
 # Sourced by host-macos.sh; needs lib.sh.
 
 HOSTDB_PG_WRAPPER="${CLINIC_DIR}/host-db/postgres.sh"
 HOSTDB_KEEP_SERVICES=" bahmni-mysql bahmni-postgres kafka kafka-connect mirrormaker-connect "   # stopped last, after the sources drain
 
-hostdb_plist(){ # LABEL LOGNAME ARG... : in the same layout every time, so an installed copy compares equal
-  local label="$1" logname="$2" u g a; shift 2
+hostdb_plist(){ # LABEL LOGNAME ARG... : in the same layout every time, so an installed copy compares equal.
+  # HOSTDB_PLIST_HOURLY=1 runs it at load and every hour instead of keeping it alive.
+  local label="$1" logname="$2" u g a home=''; shift 2
   u="$(id -un)"; g="$(id -gn)"
+  [ "${HOSTDB_PLIST_HOURLY:-0}" != 1 ] || home="$(printf '\t\t<key>HOME</key>\n\t\t<string>%s</string>\n' "${HOME}")"
   cat <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -16,15 +19,18 @@ hostdb_plist(){ # LABEL LOGNAME ARG... : in the same layout every time, so an in
 <dict>
 	<key>EnvironmentVariables</key>
 	<dict>
-		<key>LC_ALL</key>
+${home:+${home}
+}		<key>LC_ALL</key>
 		<string>en_US.UTF-8</string>
 	</dict>
 	<key>ExitTimeOut</key>
 	<integer>300</integer>
 	<key>GroupName</key>
 	<string>${g}</string>
-	<key>KeepAlive</key>
-	<true/>
+EOF
+  if [ "${HOSTDB_PLIST_HOURLY:-0}" = 1 ]; then printf '\t<key>StartInterval</key>\n\t<integer>3600</integer>\n'
+  else printf '\t<key>KeepAlive</key>\n\t<true/>\n'; fi
+  cat <<EOF
 	<key>Label</key>
 	<string>${label}</string>
 	<key>ProgramArguments</key>
@@ -48,12 +54,20 @@ EOF
 
 hostdb_mysql_plist(){ hostdb_plist "${MYSQL_DAEMON_LABEL}" bahmni-mysql "$(mysql_bin mysqld)" "--defaults-file=${MYSQL_CNF}"; }
 hostdb_pg_plist(){ hostdb_plist "${POSTGRES_DAEMON_LABEL}" bahmni-postgres /bin/bash "${HOSTDB_PG_WRAPPER}" "$(pg_bin postgres)" "${PG_DATADIR}"; }
+hostdb_backup_plist(){ HOSTDB_PLIST_HOURLY=1 hostdb_plist "${BACKUP_DAEMON_LABEL}" bahmni-backup /bin/bash "${CLINIC_DIR}/scripts/backup-databases.sh"; }
+hostdb_daemon_plist(){ # LABEL
+  case "$1" in
+    "${MYSQL_DAEMON_LABEL}") hostdb_mysql_plist ;;
+    "${POSTGRES_DAEMON_LABEL}") hostdb_pg_plist ;;
+    *) hostdb_backup_plist ;;
+  esac
+}
 hostdb_plist_path(){ printf '/Library/LaunchDaemons/%s.plist' "$1"; }
 
-hostdb_pending(){ # : the root steps the two daemons need, comma-separated; nothing when none
+hostdb_pending(){ # : the root steps the three daemons need, comma-separated; nothing when none
   local out='' label body f
-  for label in "${MYSQL_DAEMON_LABEL}" "${POSTGRES_DAEMON_LABEL}"; do
-    case "$label" in "${MYSQL_DAEMON_LABEL}") body="$(hostdb_mysql_plist)" ;; *) body="$(hostdb_pg_plist)" ;; esac
+  for label in "${MYSQL_DAEMON_LABEL}" "${POSTGRES_DAEMON_LABEL}" "${BACKUP_DAEMON_LABEL}"; do
+    body="$(hostdb_daemon_plist "$label")"
     f="$(hostdb_plist_path "$label")"
     if [ "$body" != "$(cat "$f" 2>/dev/null)" ]; then out="${out:+${out}, }LaunchDaemon ${label}"
     elif ! launchctl print "system/${label}" >/dev/null 2>&1; then out="${out:+${out}, }LaunchDaemon ${label} load"; fi
@@ -224,8 +238,8 @@ hostdb_setup(){
     [ -z "$holder" ] || [ "$holder" = "${p#*:}" ] || fail "port ${p%%:*} is held by '${holder}', not this clinic's ${p#*:}: stop it (lsof -nP -iTCP:${p%%:*} -sTCP:LISTEN)"
   done
 
-  for label in "${MYSQL_DAEMON_LABEL}" "${POSTGRES_DAEMON_LABEL}"; do
-    case "$label" in "${MYSQL_DAEMON_LABEL}") body="$(hostdb_mysql_plist)" ;; *) body="$(hostdb_pg_plist)" ;; esac
+  for label in "${MYSQL_DAEMON_LABEL}" "${POSTGRES_DAEMON_LABEL}" "${BACKUP_DAEMON_LABEL}"; do
+    body="$(hostdb_daemon_plist "$label")"
     f="$(hostdb_plist_path "$label")"
     if [ "$body" != "$(cat "$f" 2>/dev/null)" ]; then
       tmp="$(mktemp)"; printf '%s\n' "$body" > "$tmp"
@@ -242,8 +256,11 @@ hostdb_setup(){
     if launchctl print "system/${label}" >/dev/null 2>&1; then skip "LaunchDaemon ${label} loaded"
     else
       sudo -n launchctl bootstrap system "$f" || fail "sudo launchctl bootstrap system ${f} failed"
-      ok "LaunchDaemon ${label} loaded: it starts at boot, without a login, and again whenever it stops"
-      [ "$label" = "${MYSQL_DAEMON_LABEL}" ] && changed_my=0 || changed_pg=0
+      case "$label" in
+        "${MYSQL_DAEMON_LABEL}") changed_my=0; ok "LaunchDaemon ${label} loaded: it starts at boot, without a login, and again whenever it stops" ;;
+        "${POSTGRES_DAEMON_LABEL}") changed_pg=0; ok "LaunchDaemon ${label} loaded: it starts at boot, without a login, and again whenever it stops" ;;
+        *) ok "LaunchDaemon ${label} loaded: at boot and every hour it backs up the databases when the newest backup is older than BACKUP_INTERVAL_HOURS (default 6) to BACKUP_DIR (default ~/bahmni-backups)" ;;
+      esac
     fi
   done
 

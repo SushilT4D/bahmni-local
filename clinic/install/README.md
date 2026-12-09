@@ -46,19 +46,24 @@ stay), task 050 copies each database from its volume (`OLD_MYSQL_VOLUME`,
 `OLD_POSTGRES_VOLUME` name other volumes), and task 090 clears the source
 connectors' stored positions, which belonged to the old servers.
 
+LaunchDaemon `com.bahmni.backup` runs `scripts/backup-databases.sh` at boot and every
+hour; it dumps both databases to `BACKUP_DIR` (`~/bahmni-backups`) when the newest
+backup is older than `BACKUP_INTERVAL_HOURS` (6) and keeps `BACKUP_KEEP_DAYS` (7).
+Restoring is described at the top of the script.
+
 Clients: `clinic/scripts/db.sh` (`my_root`, `pg_su`), or
 `/opt/homebrew/opt/mysql@8.0/bin/mysql --socket=clinic/db/mysql.sock -uroot -p` and
 `/opt/homebrew/opt/postgresql@16/bin/psql -h clinic/db -U postgres`.
 
 ## Monitoring and Odoo patients
 
-Task 095 installs bahmni-monitoring, a separate git project checked out at
-`~/bahmni-monitoring` (`MONITORING_DIR` overrides): the staff status page,
-checks every minute with automatic repairs of known power-cut failures, and
-local database backups. Task 096 runs `scripts/load-patients-to-odoo.sh`, which
+Unless the installer runs with `--without-monitoring`, task 095 installs bahmni-monitoring, a separate git project checked out at
+`~/bahmni-monitoring` (`MONITORING_DIR` in `clinic/.env` overrides): the staff status page,
+and checks every minute with automatic repairs of known power-cut failures.
+Task 096 runs `scripts/load-patients-to-odoo.sh`, which
 makes every patient of this clinic (MRN prefix) an Odoo customer through
 odoo-connect, then checks that none is missing. For the load it speeds odoo-connect's
-patient retries up from every 30 s to every 2 s (about 150 patients a minute) and
+patient retries up from every 30 s to every second (about 300 patients a minute) and
 puts the original schedule back when it ends, also on failure.
 
 ## Application image versions

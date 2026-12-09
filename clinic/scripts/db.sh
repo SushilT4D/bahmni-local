@@ -9,7 +9,7 @@ DB_DIR="${DB_DIR:-${DB_CLINIC_DIR}/db}"
 MYSQL_DATADIR="${DB_DIR}/mysql"; MYSQL_SOCK="${DB_DIR}/mysql.sock"; MYSQL_CNF="${DB_DIR}/my.cnf"; MYSQL_PIDFILE="${DB_DIR}/mysqld.pid"
 PG_DATADIR="${DB_DIR}/postgres"; PG_SOCK_DIR="${DB_DIR}"
 DB_HOST_FROM_CONTAINERS=host.containers.internal
-MYSQL_DAEMON_LABEL=com.bahmni.mysql; POSTGRES_DAEMON_LABEL=com.bahmni.postgres
+MYSQL_DAEMON_LABEL=com.bahmni.mysql; POSTGRES_DAEMON_LABEL=com.bahmni.postgres; BACKUP_DAEMON_LABEL=com.bahmni.backup
 
 db_pin(){ { grep -E "^$1=" "${VERSIONS_FILE:-${DB_CLINIC_DIR}/../sync/versions.env}" || true; } | head -1 | cut -d= -f2- | sed -E 's/[[:space:]]*#.*$//; s/[[:space:]]+$//'; }
 mysql_bin(){ printf '/opt/homebrew/opt/%s/bin/%s' "$(db_pin CLINIC_MYSQL_FORMULA)" "$1"; }

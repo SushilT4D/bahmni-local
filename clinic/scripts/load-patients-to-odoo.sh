@@ -20,7 +20,7 @@
 #   FAST=0 scripts/load-patients-to-odoo.sh      do not speed up odoo-connect (see below)
 #
 # Speed: odoo-connect retries failed patient events 5 at a time every 30 s (hard-coded), about 10 patients a
-# minute. With FAST=1 (the default) the loader sets that job to every 2 s (about 150 a minute) in the running
+# minute. With FAST=1 (the default) the loader sets that job to every second (about 300 a minute; Quartz runs no faster) in the running
 # odoo-connect container for the duration of the load, and puts the original back when it ends, also on failure.
 # The original is kept in the container as jobs-context.xml.orig; recreating the container also restores it.
 set -euo pipefail
@@ -63,14 +63,14 @@ fi
 echo $$ > "$LOCK/pid"
 WORK="$(mktemp -d)"; SPED_UP=0
 # odoo-connect's job schedule (Spring), and the one trigger the loader changes.
-JOBS_XML="WEB-INF/classes/jobs-context.xml"; TRIGGER="customerFeedfailedJobTrigger"; FAST_CRON="0/2 * * * * ?"
+JOBS_XML="WEB-INF/classes/jobs-context.xml"; TRIGGER="customerFeedfailedJobTrigger"; FAST_CRON="0/1 * * * * ?"
 jobs_xml(){ printf '%s/%s' "$(ct exec "$OC" sh -c 'printf %s "$WAR_DIRECTORY"')" "$JOBS_XML"; }
 trigger_cron(){ # FILE -> the cronExpression of ${TRIGGER} in it
   ct exec "$OC" cat "$1" | awk -v t="$TRIGGER" '
       index($0, "id=\"" t "\"") { in_t = 1 }
       in_t && /cronExpression/ { match($0, /value="[^"]*"/); print substr($0, RSTART + 7, RLENGTH - 8); exit }'
 }
-speed_up(){ # every 2 s instead of every 30 s; keeps the original once as .orig
+speed_up(){ # every second instead of every 30 s; keeps the original once as .orig
   local f; f="$(jobs_xml)"
   ct exec "$OC" sh -c "test -f '$f.orig' || cp -p '$f' '$f.orig'" || { warn "cannot back up ${f}; loading at normal speed"; return 0; }
   # Edit on the host: only the cronExpression inside the ${TRIGGER} bean changes.
@@ -79,7 +79,7 @@ speed_up(){ # every 2 s instead of every 30 s; keeps the original once as .orig
       in_t && /cronExpression/ { sub(/value="[^"]*"/, "value=\"" c "\""); in_t = 0 }
       { print }' | ct exec -i "$OC" sh -c "cat > '$f.new' && mv '$f.new' '$f'"
   if [ "$(trigger_cron "$f")" = "$FAST_CRON" ]; then
-    SPED_UP=1; ct restart "$OC" >/dev/null; ok "odoo-connect sped up for the load (patient retries every 2 s; restored at the end)"
+    SPED_UP=1; ct restart "$OC" >/dev/null; ok "odoo-connect sped up for the load (patient retries every second; restored at the end)"
   else
     ct exec "$OC" sh -c "cp -p '$f.orig' '$f'"; warn "could not change ${TRIGGER} in ${f}; loading at normal speed"
   fi

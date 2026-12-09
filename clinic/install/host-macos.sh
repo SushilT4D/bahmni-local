@@ -124,7 +124,7 @@ sudo_upfront(){ # : asks for the sudo password once, before any task runs, when 
 
 host_macos(){
   if [ "${DRY}" = 1 ]; then
-    info "would install Homebrew + podman/podman-compose/jq/gettext via brew, create/start a rootful podman machine (${MACHINE_CPUS} CPU, ${MACHINE_MIB} MiB, ${MACHINE_DISK_GB} GiB), install the LaunchDaemon ${DAEMON_PLIST} that starts it and the containers at boot and stops them at shutdown (retiring any old LaunchAgent), set power-on after a power failure; install $(pin_get CLINIC_MYSQL_FORMULA) and $(pin_get CLINIC_POSTGRES_FORMULA) on the Mac with their data in ${DB_DIR} and a LaunchDaemon each, removing the old bahmni-mysql and bahmni-postgres containers (their volumes kept)"
+    info "would install Homebrew + podman/podman-compose/jq/gettext via brew, create/start a rootful podman machine (${MACHINE_CPUS} CPU, ${MACHINE_MIB} MiB, ${MACHINE_DISK_GB} GiB), install the LaunchDaemon ${DAEMON_PLIST} that starts it and the containers at boot and stops them at shutdown (retiring any old LaunchAgent), set power-on after a power failure; install $(pin_get CLINIC_MYSQL_FORMULA) and $(pin_get CLINIC_POSTGRES_FORMULA) on the Mac with their data in ${DB_DIR} and a LaunchDaemon each, and LaunchDaemon ${BACKUP_DAEMON_LABEL} for hourly-checked database backups, removing the old bahmni-mysql and bahmni-postgres containers (their volumes kept)"
     return 0
   fi
 

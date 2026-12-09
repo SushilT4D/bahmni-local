@@ -38,7 +38,7 @@ psql_pg(){ pg_su -v ON_ERROR_STOP=1 -q "$@"; }
 
 # restore-rules:begin
 
-restore_pool_mb(){ mysql_pool_mb "$1"; }   # the node's standing size (lib.sh); the restore adds the redo log and relaxed flush
+restore_pool_mb(){ mysql_pool_mb "$1" 4096; }   # larger than the node's standing size for the load; put back when it ends
 restore_tune_sql(){ # POOL_MB -- SET GLOBAL only: gone at the next restart, never written to the data directory
   printf 'SET GLOBAL innodb_redo_log_capacity=2147483648; SET GLOBAL innodb_buffer_pool_size=%s; SET GLOBAL innodb_flush_log_at_trx_commit=2; SET GLOBAL sync_binlog=0;\n' "$(( $1 * 1048576 ))"
 }
@@ -85,6 +85,13 @@ pg_loaded(){ # DB -> true when its application tables are there
   [ "$(printf "select %s is not null" "$q" | pg_su -d "$1" -At 2>/dev/null)" = t ]
 }
 has_openmrs(){ [ "$(printf 'select count(*) from information_schema.tables where table_schema="openmrs" and table_name="person"' | mysql_root)" = 1 ]; }
+# Each table's row count is read from the old server right after its dump (<db>.counts) and from this Mac's right
+# after the load; any difference stops the move. The query text is kept (<db>.counts.sql) so both sides run the same.
+count_sql_my(){ awk 'NF{printf "%sselect \x27%s\x27, count(*) from openmrs.`%s`", (n++ ? " union all " : ""), $1, $1} END{print ";"}'; }
+count_sql_pg(){ awk 'NF{printf "%sselect \x27%s\x27, count(*) from %s", (n++ ? " union all " : ""), $1, $1} END{print ";"}'; }
+move_counts_differ(){ # EXPECTED_FILE < GOT : the tables whose count differs, as "table old->new"; nothing when all match
+  awk -F'[\t|]' 'NR==FNR{got[$1]=$2; next} NF && (!($1 in got) || got[$1] != $2) {printf "%s %s->%s; ", $1, $2, ($1 in got ? got[$1] : "missing")}' - "$1" | cut -c1-600
+}
 
 if ! has_openmrs && [ ! -s "${MOVE_DIR}/openmrs.sql.gz" ]; then
   if ct volume exists "$OLD_MY_VOL" 2>/dev/null; then
@@ -98,6 +105,10 @@ if ! has_openmrs && [ ! -s "${MOVE_DIR}/openmrs.sql.gz" ]; then
       | gzip > "${MOVE_DIR}/openmrs.sql.gz.part"; then
       rm -f "${MOVE_DIR:?}/openmrs.sql.gz.part"; move_cleanup; fail "could not dump openmrs from ${OLD_MY_VOL}"
     fi
+    ct exec -e MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" "$MOVE_MY" mysql -uroot -N -B -e "select table_name from information_schema.tables where table_schema='openmrs' and table_type='BASE TABLE' order by 1" \
+      | count_sql_my > "${MOVE_DIR}/openmrs.counts.sql" \
+      && ct exec -i -e MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" "$MOVE_MY" mysql -uroot -N -B < "${MOVE_DIR}/openmrs.counts.sql" > "${MOVE_DIR}/openmrs.counts" \
+      || { rm -f "${MOVE_DIR:?}/openmrs.sql.gz.part"; move_cleanup; fail "could not count the rows of openmrs in ${OLD_MY_VOL}"; }
     mv "${MOVE_DIR}/openmrs.sql.gz.part" "${MOVE_DIR}/openmrs.sql.gz"
     move_cleanup
     stamp_put SOURCE_OFFSETS_RESET pending
@@ -123,6 +134,10 @@ if [ -n "$pg_to_move" ]; then
       if ! ct exec "$MOVE_PG" pg_dump -U postgres -d "$db" | gzip > "${MOVE_DIR}/${db}.sql.gz.part"; then
         rm -f "${MOVE_DIR:?}/${db:?}.sql.gz.part"; move_cleanup; fail "could not dump ${db} from ${OLD_PG_VOL}"
       fi
+      ct exec "$MOVE_PG" psql -U postgres -d "$db" -At -c "select format('%I.%I', schemaname, tablename) from pg_tables where schemaname not in ('pg_catalog','information_schema') order by 1" \
+        | count_sql_pg > "${MOVE_DIR}/${db}.counts.sql" \
+        && ct exec -i "$MOVE_PG" psql -U postgres -d "$db" -At -v ON_ERROR_STOP=1 < "${MOVE_DIR}/${db}.counts.sql" > "${MOVE_DIR}/${db}.counts" \
+        || { rm -f "${MOVE_DIR:?}/${db:?}.sql.gz.part"; move_cleanup; fail "could not count the rows of ${db} in ${OLD_PG_VOL}"; }
       mv "${MOVE_DIR}/${db}.sql.gz.part" "${MOVE_DIR}/${db}.sql.gz"
     done
     move_cleanup
@@ -191,6 +206,11 @@ esac
 persons="$(printf 'select count(*) from openmrs.person' | mysql_root)"
 obs="$(printf 'select count(*) from openmrs.obs' | mysql_root)"
 [ "${persons:-0}" -gt 0 ] && ok "openmrs restored: person=${persons} obs=${obs}" || fail "openmrs.person is empty after restore"
+if [ -s "${MOVE_DIR}/openmrs.counts" ]; then
+  bad="$(my_root -N -B < "${MOVE_DIR}/openmrs.counts.sql" | move_counts_differ "${MOVE_DIR}/openmrs.counts")"
+  [ -z "$bad" ] || fail "openmrs on this Mac does not match ${OLD_MY_VOL}: ${bad} The volume is untouched; call the operator before going further"
+  ok "openmrs matches ${OLD_MY_VOL}: every one of its $(grep -c . "${MOVE_DIR}/openmrs.counts") tables has the same row count"
+fi
 
 # seed-floors:begin
 max_id(){ printf 'select ifnull(max(`%s`), 0) from openmrs.`%s`' "$2" "$1" | mysql_root 2>/dev/null | tail -1; }
@@ -315,6 +335,14 @@ for db in odoo openelis; do
     fi
     pg_loaded "$db" || fail "$(pg_source_name "$db") loaded but $db has no application tables: is it an ${db} dump?"
     ok "database $db loaded from $(pg_source_name "$db")"
+    if [ -s "${MOVE_DIR}/${db}.counts" ]; then
+      bad="$(pg_su -d "$db" -At < "${MOVE_DIR}/${db}.counts.sql" | move_counts_differ "${MOVE_DIR}/${db}.counts")"
+      if [ -n "$bad" ]; then
+        printf 'DROP DATABASE IF EXISTS %s WITH (FORCE)\n' "$db" | pg_su -q
+        fail "${db} on this Mac does not match ${OLD_PG_VOL} (dropped again; the volume is untouched): ${bad} Call the operator before going further"
+      fi
+      ok "${db} matches ${OLD_PG_VOL}: every one of its $(grep -c . "${MOVE_DIR}/${db}.counts") tables has the same row count"
+    fi
     if [ "$db" = odoo ]; then
       # odoo-assets:begin
       n="$(printf '%s\n' "delete from ir_attachment where res_model='ir.ui.view' and name like '%assets%'" | pg_su -d odoo -At 2>/dev/null | sed -nE 's/^DELETE ([0-9]+)$/\1/p')"
@@ -410,5 +438,14 @@ SQL
 source_role odoo public dbz_odoo_owned odoo_source "${ODOO_SOURCE_PASSWORD}"
 source_role openelis clinlims dbz_clinlims_owned clinlims_source "${CLINLIMS_SOURCE_PASSWORD}"
 
-# The copies from the old volumes are loaded; the volumes themselves stay until the operator removes them.
-if [ -d "$MOVE_DIR" ]; then rm -rf "${MOVE_DIR:?}"; ok "dumps from the old volumes removed (${OLD_MY_VOL} and ${OLD_PG_VOL} are kept: podman volume rm once this clinic is checked)"; fi
+# The copies from the old volumes are loaded and checked. Their dumps go to the backup folder, off the podman
+# machine's disk, and are never pruned; the first backup of this Mac's servers follows at once.
+if [ -d "$MOVE_DIR" ]; then
+  bk="$(db_secret BACKUP_DIR)"; bk="${bk:-${HOME}/bahmni-backups}"
+  kept="${bk}/move-$(date +%Y-%m-%d_%H%M)"
+  mkdir -p "$bk" && chmod 700 "$bk" && mv "$MOVE_DIR" "$kept" || fail "could not keep the dumps of the old volumes in ${kept}"
+  ok "dumps of the old volumes kept in ${kept} (${OLD_MY_VOL} and ${OLD_PG_VOL} are kept too: podman volume rm once this clinic is checked)"
+  info "taking the first backup of this Mac's databases (a minute or more)"
+  out="$("${CLINIC_DIR}/scripts/backup-databases.sh" --now 2>&1)" || fail "the first backup after the move failed: $(printf '%s' "$out" | tail -1)"
+  ok "first backup: $(printf '%s' "$out" | tail -1 | sed 's/^.*backup: //')"
+fi

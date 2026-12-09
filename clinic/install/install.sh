@@ -8,10 +8,11 @@
 #
 # Usage:
 #   clinic/install/install.sh [--clinic <slug>] [--seed <folder>] [--secrets <file>] [--versions <file>]
-#                             [--only NNN] [--from NNN] [--dry-run]
+#                             [--only NNN] [--from NNN] [--without-monitoring] [--dry-run]
 #   clinic/install/install.sh --clinics | --list
 # --seed: the folder the operator took from the cloud (openmrs.sql.gz). Needed only when
 #   openmrs is not on this Mac yet. Odoo and OpenELIS load from their baseline images (sync/versions.env).
+# --without-monitoring: task 095 leaves bahmni-monitoring out (the backups are not part of it).
 # --secrets: the operator's hub secrets file (the four hub credentials).
 # --versions: application image versions to run instead of the defaults in
 #   sync/versions.env, as KEY=value lines (e.g. BAHMNI_WEB_IMAGE=bhs-9.9.9; a bare
@@ -28,13 +29,14 @@ export INSTALL_DIR
 . "${INSTALL_DIR}/lib.sh"
 TASKS_DIR="${TASKS_DIR:-${INSTALL_DIR}/tasks}"
 
-usage(){ sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage(){ sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 CLINIC=""
 SECRETS_FILE=""
 IMAGE_CHOICES_FILE=""
 SEED_DIR=""
 ONLY=""
 FROM=""
+WITHOUT_MONITORING=0
 LIST=0
 CLINICS=0
 while [ $# -gt 0 ]; do
@@ -46,6 +48,7 @@ while [ $# -gt 0 ]; do
     --seed)     SEED_DIR="$2"; shift 2 ;;
     --only)    ONLY="$2"; shift 2 ;;
     --from)    FROM="$2"; shift 2 ;;
+    --without-monitoring) WITHOUT_MONITORING=1; shift ;;
     --dry-run) DRY=1; shift ;;
     --list)    LIST=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -53,7 +56,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-export DRY
+export DRY WITHOUT_MONITORING
 require_macos
 
 if [ "$LIST" = 1 ]; then
@@ -125,6 +128,7 @@ if [ "${_INSTALL_LOG_STARTED:-0}" != 1 ]; then
   hdr="clinic install ${CLINIC_SLUG}"
   [ -n "$FROM" ] && hdr="${hdr} --from ${FROM}"
   [ -n "$ONLY" ] && hdr="${hdr} --only ${ONLY}"
+  [ "$WITHOUT_MONITORING" != 1 ] || hdr="${hdr} --without-monitoring"
   [ "${DRY}" != 1 ] || hdr="${hdr} (dry run)"
   banner "${hdr}"
   info "$(date -u +%Y-%m-%dT%H:%M:%SZ)  code ${gitsha}  site ${BHS_SITE_NUMBER}  log ${INSTALL_LOG}"
@@ -139,6 +143,7 @@ how="--clinic $(printf '%q' "$CLINIC")"
 [ -z "${SECRETS_FILE:-}" ] || how="${how} --secrets $(printf '%q' "$SECRETS_FILE")"
 [ -z "${IMAGE_CHOICES_FILE:-}" ] || how="${how} --versions $(printf '%q' "$IMAGE_CHOICES_FILE")"
 [ -z "$SEED_DIR" ] || how="${how} --seed $(printf '%q' "$SEED_DIR")"
+[ "$WITHOUT_MONITORING" != 1 ] || how="${how} --without-monitoring"
 if [ -z "${ONLY}" ] || [ "${ONLY}" = 010 ]; then
   if [ -z "${FROM}" ] || [ "${FROM}" -le 10 ]; then . "${INSTALL_DIR}/host-macos.sh"; sudo_upfront; fi
 fi
