@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Start OpenMRS's OpenELIS patient-result reader.
+# Start OpenMRS's OpenELIS patient-result reader, its bookmark parked at the newest entry. Task 080 runs it once, at a
+# clinic's first install; run again, it skips every lab result OpenMRS has not read yet, and restarts OpenMRS.
 # Usage: clinic/scripts/start-lab-result-reader.sh [--openmrs-container NAME] [--database DB]
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -55,6 +56,7 @@ case "$task" in ''|NULL|*[!0-9]*) fail "no 'OpenElis Patient Atom Feed Task' in 
   printf "UPDATE scheduler_task_config SET start_on_startup = 1 WHERE schedulable_class LIKE '%%OpenElisPatientFeedFailedEventsTask%%';\n"
   printf 'COMMIT;\n'
 } | my >/dev/null || fail "the reader's bookmark and start flags could not be written in ${DB}"
+markers_mark_my "$DB" || fail "the reader's bookmark is parked, but ${DB}.markers could not be marked as parked"
 if [ -n "$page" ] && [ -n "$entry" ]; then ok "lab-result reader bookmark -> page ${page##*/}, entry ${entry##*:}"
 else ok "lab-result reader bookmark removed: this node's OpenELIS patient feed is empty"; fi
 on="$(printf "select group_concat(task_config_id order by task_config_id) from scheduler_task_config where start_on_startup = 1 and (name = 'OpenElis Patient Atom Feed Task' or schedulable_class like '%%OpenElisPatientFeedFailedEventsTask%%');\n" | my)"

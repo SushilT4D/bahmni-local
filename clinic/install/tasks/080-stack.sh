@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Starts the applications (OpenMRS, Odoo, OpenELIS, proxy), checks the hub logins, then starts odoo-connect last.
+# On a clinic's first install it parks the feed bookmarks at the newest entries, so the readers do not replay the
+# seed's history. That happens once: parking marks each markers table with a comment (scripts/db.sh), and a marked
+# table is left alone, since parking again would skip whatever its reader had not processed yet.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+. "${INSTALL_DIR}/state.sh"   # STATE: a clinic installed before the comments existed
 begin_task "80 · stack"
-[ "${DRY}" = 1 ] && { info "would: seed-odoo-conf.sh; fix-mount-ownership.sh; compose --profile local --profile openelis up -d; wait for OpenMRS; park the odoo-connect and OpenELIS feed bookmarks; start OpenMRS's lab-result reader; start odoo-connect"; exit 0; }
+[ "${DRY}" = 1 ] && { info "would: seed-odoo-conf.sh; fix-mount-ownership.sh; compose --profile local --profile openelis up -d; wait for OpenMRS; on a first install, park the odoo-connect, OpenELIS and lab-result reader bookmarks; start odoo-connect"; exit 0; }
 setup_compose; cd "${CLINIC_DIR}"; E="${CLINIC_DIR}/.env"
 
 ensure_openmrs_jvm_opts "$E"
@@ -52,8 +56,18 @@ else
   ok "OpenMRS login ${OPENMRS_ATOMFEED_USER} set to OPENMRS_ATOMFEED_PASSWORD (the seed held the hub's)"
 fi
 
+feeds_parked(){ markers_parked_pg odoo public && markers_parked_pg openelis clinlims; }
+reader_parked(){ markers_parked_my openmrs; }
+# A clinic installed before the comments existed was parked then: its tables get the comment, its bookmarks stay.
+if [ "$(stamp_get STATE)" = SEEDED ]; then
+  feeds_parked || { markers_mark_pg odoo public && markers_mark_pg openelis clinlims && ok "feed bookmarks of this installed clinic marked as parked (left where they are)"; } \
+    || fail "could not mark the odoo and openelis markers tables as parked"
+  reader_parked || { markers_mark_my openmrs && ok "lab-result reader bookmark of this installed clinic marked as parked (left where it is)"; } \
+    || fail "could not mark openmrs.markers as parked"
+fi
 ( cd "${CLINIC_DIR}" && ${COMPOSE_CMD} --profile local --profile openelis up -d >/dev/null )
-ensure_stopped "$OC" && ok "odoo-connect parked until its markers are set" || fail "odoo-connect will not stay stopped: ${COMPOSE_CMD} ps odoo-connect"
+if feeds_parked; then skip "feed bookmarks were parked at this clinic's first install: odoo-connect and OpenELIS carry on from theirs"
+else ensure_stopped "$OC" && ok "odoo-connect parked until its markers are set" || fail "odoo-connect will not stay stopped: ${COMPOSE_CMD} ps odoo-connect"; fi
 url="https://localhost/openmrs/ws/rest/v1/session"
 
 boot_s="${OPENMRS_BOOT_TIMEOUT_S:-3600}"
@@ -98,7 +112,11 @@ except Exception:
 PY2
 }
 
-bash scripts/park-feed-markers.sh || fail "the feed bookmarks were not parked (reason above); odoo-connect is not started"
+just_parked=0
+if ! feeds_parked; then
+  just_parked=1
+  bash scripts/park-feed-markers.sh || fail "the feed bookmarks were not parked (reason above); odoo-connect is not started"
+fi
 
 # The seed carries the hub's password for OpenELIS's feed login; login_user is node-local, so it is set to this node's
 # OPENELIS_ATOMFEED_PASSWORD, encrypted by OpenELIS's own phl.util.Crypto (the value its login compares against).
@@ -114,7 +132,10 @@ else
   ok "OpenELIS login ${oe_user} set to OPENELIS_ATOMFEED_PASSWORD (the seed held the hub's)"
 fi
 
-bash scripts/start-lab-result-reader.sh || fail "OpenMRS's lab-result reader was not started (reason above); odoo-connect is not started"
+if reader_parked; then skip "lab-result reader bookmark was parked at this clinic's first install: OpenMRS carries on from it"
+else
+  bash scripts/start-lab-result-reader.sh || fail "OpenMRS's lab-result reader was not started (reason above); odoo-connect is not started"
+fi
 
 # res_users is node-local (sync/unsynced-allowlist.conf), so the feed login's password is set to this node's
 # ODOO_ATOMFEED_PASSWORD, hashed by Odoo's own passlib context.
@@ -138,11 +159,13 @@ ok_odoo=0; for i in $(seq 1 12); do odoo_login_ok && { ok_odoo=1; break; }; slee
   || fail "Odoo refuses the Odoo feed user's password in clinic/.env (or Odoo is not answering on :${ODOO_PORT:-8069}): the hub's credential may have changed after install. Call the operator"
 ( cd "${CLINIC_DIR}" && ${COMPOSE_CMD} --profile local up -d odoo-connect >/dev/null )
 r0="$(ct inspect --format '{{.RestartCount}}' "$OC" 2>/dev/null || printf 0)"
-info "watching odoo-connect for 2 min: it must not restart or replay old events"
+info "watching odoo-connect for 2 min: it must not restart$([ "$just_parked" = 1 ] && printf ' or replay old events')"
 sleep 120
 
 state="$(ct inspect --format '{{.State.Running}} {{.RestartCount}}' "$OC" 2>/dev/null || printf 'false 0')"
 [ "$state" = "true ${r0}" ] || { ct logs --tail 10 "$OC" 2>&1 | sed 's/^/    /' >&2; fail "odoo-connect is not running cleanly two minutes after start (running/restarts: ${state}; its log lines are above)"; }
 n="$(ct logs --since 2m "$OC" 2>&1 | grep -c 'Processing event' || true)"
-[ "${n:-0}" -lt 50 ] && ok "odoo-connect processed ${n} events in its first two minutes (no replay)" || fail "odoo-connect is replaying: ${n} events in two minutes -- markers did not take"
+if [ "$just_parked" = 1 ]; then
+  [ "${n:-0}" -lt 50 ] && ok "odoo-connect processed ${n} events in its first two minutes (no replay)" || fail "odoo-connect is replaying: ${n} events in two minutes -- markers did not take"
+else ok "odoo-connect running: ${n} events in the last two minutes"; fi
 

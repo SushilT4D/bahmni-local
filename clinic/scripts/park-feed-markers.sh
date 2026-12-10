@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Park feed bookmarks at the newest entries in this clinic's OpenMRS feeds.
+# Park feed bookmarks at the newest entries in this clinic's OpenMRS feeds. Task 080 runs it once, at a clinic's first install;
+# run again, it skips every entry odoo-connect and OpenELIS have not processed yet.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLINIC_DIR="${CLINIC_DIR:-$(cd "${HERE}/.." && pwd)}"; export CLINIC_DIR
@@ -89,4 +90,5 @@ park(){ # WHO DB SCHEMA DEFAULT-FEEDS
 }
 park odoo-connect odoo public "patient encounter lab saleable drug"
 park OpenELIS openelis clinlims "patient encounter lab"
+markers_mark_pg odoo public && markers_mark_pg openelis clinlims || fail "the bookmarks are parked, but the markers tables could not be marked as parked"
 if [ "$el_was_up" = 1 ]; then ct start "$EL" >/dev/null && el_back=1 && ok "OpenELIS started again" || fail "OpenELIS did not start again after the parking"; fi

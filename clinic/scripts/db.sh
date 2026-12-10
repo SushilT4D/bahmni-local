@@ -30,3 +30,22 @@ my_root(){ MYSQL_PWD="$(db_secret MYSQL_ROOT_PASSWORD)" "$(mysql_bin mysql)" --s
 pg_su(){ "$(pg_bin psql)" -h "${PG_SOCK_DIR}" -U postgres "$@"; }
 mysql_ready(){ [ "$(my_root -N -e 'select 1' 2>/dev/null)" = 1 ]; }
 pg_ready(){ "$(pg_bin pg_isready)" -h "${PG_SOCK_DIR}" -U postgres -q 2>/dev/null; }
+
+# Feed bookmarks parked at a clinic's first install carry a comment on their markers table, so the fact travels with
+# the database (dumps, backups, restores) and a second parking, which would skip unprocessed entries, is refused.
+# A seed comes from the hub, whose markers tables have no such comment.
+PARKED_COMMENT_PREFIX="bahmni-local: bookmarks parked at the first install of this clinic"   # no quote marks: it goes into SQL text
+markers_parked_pg(){ # DB SCHEMA : true when DB's SCHEMA.markers carries the parked comment
+  pg_su -d "$1" -Atc "select coalesce(obj_description('$2.markers'::regclass, 'pg_class'), '')" < /dev/null 2>/dev/null \
+    | grep -qF "$PARKED_COMMENT_PREFIX"
+}
+markers_mark_pg(){ # DB SCHEMA
+  pg_su -d "$1" -v ON_ERROR_STOP=1 -qc "COMMENT ON TABLE $2.markers IS '${PARKED_COMMENT_PREFIX} ($(date -u +%Y-%m-%d)); parking again skips what the reader has not processed'" < /dev/null
+}
+markers_parked_my(){ # DB : true when DB.markers (MySQL) carries the parked comment
+  my_root -N -B -e "select table_comment from information_schema.tables where table_schema = '$1' and table_name = 'markers'" 2>/dev/null \
+    | grep -qF "$PARKED_COMMENT_PREFIX"
+}
+markers_mark_my(){ # DB : a metadata-only change, kept out of the binlog so the sync never sees it
+  my_root -e "SET sql_log_bin = 0; ALTER TABLE \`$1\`.markers COMMENT = '${PARKED_COMMENT_PREFIX} ($(date -u +%Y-%m-%d)); parking again skips what the reader has not processed'"
+}

@@ -131,7 +131,8 @@ command that fails under `set -e` prints a `FAILED rc=N: <command as written>` l
 with its call chain (bash 4+), so a STOPPED never arrives without a culprit. Task 080
 pins the OpenMRS JVM options in `.env` before it starts the stack (a node composed
 before that fix is repaired on resume), proves odoo-connect is parked before it sets
-the feed markers, and treats a container podman restarted during the OpenMRS wait as
+the feed markers (once, at a clinic's first install: parking again would skip what the
+readers have not processed), and treats a container podman restarted during the OpenMRS wait as
 a crash loop: it fails at once with the log lines instead of after 25 minutes. Every
 task is idempotent (it skips what is already done), but this is a FRESH-INSTALL
 tool: an existing `clinic/.env` is a refusal.
