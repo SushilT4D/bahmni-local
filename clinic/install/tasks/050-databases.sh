@@ -203,6 +203,16 @@ case "$(restore_state "$has_person" "$has_done" "$db_tables" "$dump_tables")" in
     ;;
 esac
 
+# The restore's put-back is best effort and MySQL refuses a resize while another is running: settle on the standing size here.
+for _ in $(seq 30); do
+  [ "$(( $(pool_now) / 1048576 ))" = "$want_mb" ] && break
+  my_root -e "SET GLOBAL innodb_buffer_pool_size = ${want_mb} * 1048576" 2>/dev/null || true
+  sleep 2
+done
+got_mb="$(( $(pool_now) / 1048576 ))"
+[ "$got_mb" = "$want_mb" ] && ok "mysql buffer pool back at ${want_mb} MB" \
+  || fail "mysql buffer pool is ${got_mb} MB, config/mysql/sync-tuning.cnf says ${want_mb} MB: rerun --only 050"
+
 persons="$(printf 'select count(*) from openmrs.person' | mysql_root)"
 obs="$(printf 'select count(*) from openmrs.obs' | mysql_root)"
 [ "${persons:-0}" -gt 0 ] && ok "openmrs restored: person=${persons} obs=${obs}" || fail "openmrs.person is empty after restore"

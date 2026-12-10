@@ -24,13 +24,6 @@ pool_mb="$(mysql_pool_mb "$mem_mb")"
 mkdir -p "${CLINIC_DIR}/config/mysql"
 mysql_tuning_cnf "$pool_mb" > "${CLINIC_DIR}/config/mysql/sync-tuning.cnf"
 ok "mysql tuning: buffer pool ${pool_mb} MB (${mem_mb} MB left outside the podman machine), redo log 512 MB -> config/mysql/sync-tuning.cnf"
-if [ "${DRY}" != 1 ] && mysql_ready; then   # the pool resizes online; the file holds it across restarts
-  cur_mb=$(( $(my_root -N -e 'select @@innodb_buffer_pool_size') / 1048576 ))
-  if [ "$cur_mb" != "$pool_mb" ]; then
-    my_root -e "SET GLOBAL innodb_buffer_pool_size = ${pool_mb} * 1048576" || fail "could not resize MySQL's buffer pool from ${cur_mb} to ${pool_mb} MB"
-    ok "mysql buffer pool resized from ${cur_mb} to ${pool_mb} MB on the running server"
-  fi
-fi
 
 IDENTITY_KEYS="BHS_LOCATION MYSQL_SERVER_NAME BHS_SITE_NUMBER DEBEZIUM_SERVER_ID"
 for k in $IDENTITY_KEYS; do
