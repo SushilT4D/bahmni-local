@@ -7,7 +7,7 @@ Here are the cloud setup steps as commands. Run them on the cloud server.
 
 ```bash
 cd /App/bahmni-std-cloud-package-master
-export BASE_DIR=/home/ubuntu/bahmni-local-public
+export BASE_DIR=/home/ubuntu/bahmni-local
 git -C "$BASE_DIR" pull --ff-only
 [ -f "$BASE_DIR/sync/versions.env" ] || echo "ERROR: $BASE_DIR/sync/versions.env missing: BASE_DIR is not a current bahmni-local checkout"
 set -a; . ./.env; . "${BASE_DIR}/sync/versions.env"; set +a
