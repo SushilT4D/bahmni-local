@@ -62,7 +62,8 @@ Clients: `clinic/scripts/db.sh` (`my_root`, `pg_su`), or
 ## Monitoring and Odoo patients
 
 Unless the installer runs with `--without-monitoring`, task 095 installs bahmni-monitoring, a separate git project checked out at
-`~/bahmni-monitoring` (`MONITORING_DIR` in `clinic/.env` overrides): the staff status page,
+`~/bahmni-monitoring` (`MONITORING_DIR` in `clinic/.env` overrides): the staff status page at `https://bahmni.clinic:3001`
+(served with the clinic certificate to every computer on the clinic network),
 and checks every minute with automatic repairs of known power-cut failures.
 Task 096 runs `scripts/load-patients-to-odoo.sh`, which
 makes every patient of this clinic (MRN prefix) an Odoo customer through

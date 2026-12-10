@@ -23,8 +23,9 @@ if ! BAHMNI_CLINIC_DIR="${CLINIC_DIR}" bash "${M}/install.sh" > "$MLOG" 2>&1; th
 fi
 
 port="$(grep -E '^KUMA_PORT=' "${M}/config.env" | cut -d= -f2-)"; port="${port:-3001}"
-curl -sf --max-time 10 -o /dev/null "http://127.0.0.1:${port}/api/entry-page" && ok "status page answers on port ${port}" \
-  || fail "Uptime Kuma is not answering on port ${port}: ${M}/runtime/logs/kuma.err.log"
+curl -sf --max-time 10 --cacert "${CLINIC_DIR}/certs/clinic-ca.pem" -o /dev/null "https://${LAN_NAME}:${port}/api/entry-page" \
+  --resolve "${LAN_NAME}:${port}:127.0.0.1" && ok "status page answers at https://${LAN_NAME}:${port}" \
+  || fail "Uptime Kuma is not answering at https://${LAN_NAME}:${port}: ${M}/runtime/logs/kuma.err.log"
 for a in kuma check; do
   launchctl print "gui/$(id -u)/org.bahmni.monitoring.${a}" >/dev/null 2>&1 || fail "LaunchAgent org.bahmni.monitoring.${a} is not loaded"
 done
