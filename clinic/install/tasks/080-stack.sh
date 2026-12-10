@@ -157,15 +157,21 @@ info "waiting up to 2 min for Odoo to accept ODOO_ATOMFEED_USER"
 ok_odoo=0; for i in $(seq 1 12); do odoo_login_ok && { ok_odoo=1; break; }; sleep 10; done
 [ "$ok_odoo" = 1 ] && ok "Odoo accepts ODOO_ATOMFEED_USER" \
   || fail "Odoo refuses the Odoo feed user's password in clinic/.env (or Odoo is not answering on :${ODOO_PORT:-8069}): the hub's credential may have changed after install. Call the operator"
+oc_run(){ ct inspect --format '{{.Id}} {{.State.StartedAt}} {{.State.Running}}' "$OC" 2>/dev/null || true; }
+oc_before="$(oc_run)"
 ( cd "${CLINIC_DIR}" && ${COMPOSE_CMD} --profile local up -d odoo-connect >/dev/null )
-r0="$(ct inspect --format '{{.RestartCount}}' "$OC" 2>/dev/null || printf 0)"
-info "watching odoo-connect for 2 min: it must not restart$([ "$just_parked" = 1 ] && printf ' or replay old events')"
-sleep 120
-
-state="$(ct inspect --format '{{.State.Running}} {{.RestartCount}}' "$OC" 2>/dev/null || printf 'false 0')"
-[ "$state" = "true ${r0}" ] || { ct logs --tail 10 "$OC" 2>&1 | sed 's/^/    /' >&2; fail "odoo-connect is not running cleanly two minutes after start (running/restarts: ${state}; its log lines are above)"; }
-n="$(ct logs --since 2m "$OC" 2>&1 | grep -c 'Processing event' || true)"
-if [ "$just_parked" = 1 ]; then
-  [ "${n:-0}" -lt 50 ] && ok "odoo-connect processed ${n} events in its first two minutes (no replay)" || fail "odoo-connect is replaying: ${n} events in two minutes -- markers did not take"
-else ok "odoo-connect running: ${n} events in the last two minutes"; fi
+# The watch is for a start: a container this run neither started nor recreated has nothing new to show.
+if [ "$just_parked" = 0 ] && [ "$(oc_run)" = "$oc_before" ] && [ "${oc_before##* }" = true ]; then
+  ok "odoo-connect was already running and this run left it alone"
+else
+  r0="$(ct inspect --format '{{.RestartCount}}' "$OC" 2>/dev/null || printf 0)"
+  info "watching odoo-connect for 2 min: it must not restart$([ "$just_parked" = 1 ] && printf ' or replay old events')"
+  sleep 120
+  state="$(ct inspect --format '{{.State.Running}} {{.RestartCount}}' "$OC" 2>/dev/null || printf 'false 0')"
+  [ "$state" = "true ${r0}" ] || { ct logs --tail 10 "$OC" 2>&1 | sed 's/^/    /' >&2; fail "odoo-connect is not running cleanly two minutes after start (running/restarts: ${state}; its log lines are above)"; }
+  n="$(ct logs --since 2m "$OC" 2>&1 | grep -c 'Processing event' || true)"
+  if [ "$just_parked" = 1 ]; then
+    [ "${n:-0}" -lt 50 ] && ok "odoo-connect processed ${n} events in its first two minutes (no replay)" || fail "odoo-connect is replaying: ${n} events in two minutes -- markers did not take"
+  else ok "odoo-connect running cleanly two minutes after its start: ${n} events processed"; fi
+fi
 
