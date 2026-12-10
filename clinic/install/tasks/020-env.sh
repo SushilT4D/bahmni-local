@@ -67,6 +67,7 @@ put OPENMRS_ATOMFEED_PASSWORD "${OPENMRS_ATOMFEED_PASSWORD}"
 put OPENELIS_ATOMFEED_PASSWORD "${OPENELIS_ATOMFEED_PASSWORD}"
 put ODOO_ATOMFEED_PASSWORD "${ODOO_ATOMFEED_PASSWORD}"
 put MYSQL_ROOT_PASSWORD "$(gen_secret)"
+put BACKUP_RESTIC_PASSWORD "$(gen_secret)"   # opens the backup snapshots (scripts/backup-databases.sh)
 put OPENMRS_DB_PASSWORD "$(gen_secret)"
 put ODOO_DB_PASSWORD "$(gen_secret)"
 put POSTGRES_SUPERUSER_PASSWORD "$(gen_secret)"

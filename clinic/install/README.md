@@ -46,10 +46,14 @@ stay), task 050 copies each database from its volume (`OLD_MYSQL_VOLUME`,
 `OLD_POSTGRES_VOLUME` name other volumes), and task 090 clears the source
 connectors' stored positions, which belonged to the old servers.
 
-LaunchDaemon `com.bahmni.backup` runs `scripts/backup-databases.sh` at boot and every
-hour; it dumps both databases to `BACKUP_DIR` (`~/bahmni-backups`) when the newest
-backup is older than `BACKUP_INTERVAL_HOURS` (6) and keeps `BACKUP_KEEP_DAYS` (7).
-Restoring is described at the top of the script.
+LaunchDaemon `com.bahmni.backup` runs `scripts/backup-databases.sh` every hour within
+`BACKUP_HOURS` (7-18): it dumps both databases and stores the dumps as a
+[restic](https://restic.net) snapshot in `BACKUP_REPO` (`~/bahmni-backups/restic`). Each
+snapshot is complete but stores only what changed since the last one. restic keeps 48
+hourly, 30 daily and 12 weekly snapshots (`BACKUP_KEEP_*`) and checks the repository
+daily. The snapshots open with `BACKUP_RESTIC_PASSWORD` from `clinic/.env`: keep a copy of
+it away from the Mac. The databases stay in use while a backup runs. Restoring is described
+at the top of the script.
 
 Clients: `clinic/scripts/db.sh` (`my_root`, `pg_su`), or
 `/opt/homebrew/opt/mysql@8.0/bin/mysql --socket=clinic/db/mysql.sock -uroot -p` and

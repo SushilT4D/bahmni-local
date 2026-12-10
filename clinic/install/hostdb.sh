@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The clinic's MySQL and Postgres on the Mac itself: Homebrew formulas (sync/versions.env), data under clinic/db,
 # one LaunchDaemon each (started at boot without a login, run as the clinic's user, restarted when they exit),
-# and LaunchDaemon com.bahmni.backup, which runs scripts/backup-databases.sh at boot and hourly.
+# and LaunchDaemon com.bahmni.backup, which runs scripts/backup-databases.sh (restic) at boot and hourly.
 # Sourced by host-macos.sh; needs lib.sh.
 
 HOSTDB_PG_WRAPPER="${CLINIC_DIR}/host-db/postgres.sh"
@@ -28,7 +28,8 @@ ${home:+${home}
 	<key>GroupName</key>
 	<string>${g}</string>
 EOF
-  if [ "${HOSTDB_PLIST_HOURLY:-0}" = 1 ]; then printf '\t<key>StartInterval</key>\n\t<integer>3600</integer>\n'
+  if [ "${HOSTDB_PLIST_HOURLY:-0}" = 1 ]; then   # the clinic's own work goes first
+    printf '\t<key>LowPriorityIO</key>\n\t<true/>\n\t<key>Nice</key>\n\t<integer>10</integer>\n\t<key>StartInterval</key>\n\t<integer>3600</integer>\n'
   else printf '\t<key>KeepAlive</key>\n\t<true/>\n'; fi
   cat <<EOF
 	<key>Label</key>
@@ -213,8 +214,8 @@ EOF
 
 hostdb_setup(){
   local f changed_my=0 changed_pg=0 label body p holder
-  for f in "$(pin_get CLINIC_MYSQL_FORMULA)" "$(pin_get CLINIC_POSTGRES_FORMULA)"; do
-    [ -n "$f" ] || fail "CLINIC_MYSQL_FORMULA and CLINIC_POSTGRES_FORMULA must be set in ${VERSIONS_FILE}"
+  for f in "$(pin_get CLINIC_MYSQL_FORMULA)" "$(pin_get CLINIC_POSTGRES_FORMULA)" "$(pin_get CLINIC_BACKUP_FORMULA)"; do
+    [ -n "$f" ] || fail "CLINIC_MYSQL_FORMULA, CLINIC_POSTGRES_FORMULA and CLINIC_BACKUP_FORMULA must be set in ${VERSIONS_FILE}"
     if brew list --formula "$f" >/dev/null 2>&1; then skip "$f installed"; else brew_install "$f"; fi
     brew pin "$f" >/dev/null 2>&1 || true   # brew upgrade leaves it alone: MySQL data cannot go back a version
   done
@@ -269,7 +270,7 @@ hostdb_setup(){
       case "$label" in
         "${MYSQL_DAEMON_LABEL}") changed_my=0; ok "LaunchDaemon ${label} loaded: it starts at boot, without a login, and again whenever it stops" ;;
         "${POSTGRES_DAEMON_LABEL}") changed_pg=0; ok "LaunchDaemon ${label} loaded: it starts at boot, without a login, and again whenever it stops" ;;
-        *) ok "LaunchDaemon ${label} loaded: at boot and every hour it backs up the databases when the newest backup is older than BACKUP_INTERVAL_HOURS (default 6) to BACKUP_DIR (default ~/bahmni-backups)" ;;
+        *) ok "LaunchDaemon ${label} loaded: at boot and every hour within BACKUP_HOURS (default 7-18) it dumps the databases and stores them as a restic snapshot in BACKUP_DIR (default ~/bahmni-backups)" ;;
       esac
     fi
   done
